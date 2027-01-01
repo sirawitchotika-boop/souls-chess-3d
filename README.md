@@ -4,20 +4,19 @@ A Dark Souls-inspired 3D Western Chess game built for mobile browsers with Three
 
 **Live Preview:** https://sirawitchotika-boop.github.io/souls-chess-3d/
 
-## Current Milestone — Phase 4A: Real CC0 Audio, BGM & Souls Combat Feel
-- **Distinct 12-Piece Soulslike Roster & Dual-LOD Pipeline:** ultra-light vertex-colored Board LODs (~1.3 MB initial download, static baked idle poses with 0 resting rigs) paired with full PBR Hero models streamed lazily for Action-Cam capture duels
-- **Real CC0 Audio, Gothic BGM & Torch Ambience:** 11 mastered CC0 1.0 audio assets (~422 KB total) with Gothic Cathedral organ & cello BGM, torch/wind ambience, steel sword clashes, stone footsteps, cathedral check bells, and victory/doom tolls — tuned with phone-speaker EQ + compression and Android gesture unlock
+## Current Milestone — Phase 4B: Studio Foley, Warrior Voices & Audio Settings
+- **Real CC0 Studio Foley & Human Voices (`474 KB` total):** BigSoundBank footsteps (`light` boots, `heavy` golem/armor stomps, `hoof` knight leaps), warm rosewood board settle, meaty 4-layer melee cleaves + armor collapse, OpenGameArt real male/female attack grunts & defeat groans, Gothic Cathedral organ BGM, and optional soft cathedral wind
+- **Audio & Quick-Settings Sheet:** tapping the bottom-right Speaker button opens live sliders for **Music**, **SFX & Voices**, **Cathedral Wind** (default OFF), **Phone Haptics**, **Mute All**, **Test Clash**, and **Action-Cam** (`All` / `Major` / `Off`)
 - **Souls Combat Feel ("Juice"):** 72–95 ms hit-stop impact freeze-frames, trauma-damped camera shake, full-width serif `CHECK` / `CHAMPION ASCENDED` / `YOU DIED` / `VICTORY ACHIEVED` banners, landing dust puffs, and zero-skinning idle breathing + selected warrior hover lift
-- **Clamped Mobile Board Panning:** two-finger pan & pinch-zoom (`DOLLY_PAN`) across the XZ stone arena so edge files (`A`/`H`) never clip at screen borders, plus one-tap recenter via `Board` / `Angle` / `Top`
-- **Full Western Chess (`chess.js`):** legal moves, enemy piece movement/threat-range inspection, castling, en passant, pawn promotion picker, Easy/Med/Hard AI, Undo, and New Game confirmation
+- **Distinct 12-Piece Roster, Dual-LOD & Clamped Panning:** ~1.3 MB initial Board LOD load (`0` resting rigs), lazy full-PBR Hero duel models, enemy threat-range highlights, and clamped two-finger XZ panning with 1-tap `Board` recenter
 
 ## Roadmap
 - [x] Phase 1: Hero King character showcase & GitHub Pages deployment
 - [x] Phase 2A–2D: Full 12-piece roster, Dual-LOD mobile FPS overhaul, clickable mobile HUD & playable 8×8 Souls Chess
 - [x] Phase 3: Clamped board panning, procedural haptics, and defeat ember / promotion burst VFX
-- [x] Phase 4A: Real CC0 SFX, gothic BGM & torch ambience, phone-speaker mastering, hit-stop, camera shake, Souls banners & idle breathing
-- [ ] Phase 4B: Title menu, settings panel, piece codex, auto-save/resume, play as Black & 2-player mode
-- [ ] Phase 4C: Cathedral ruins arena, flickering torches, fog & installable offline PWA
+- [x] Phase 4A–4B: Real CC0 studio Foley, synced footsteps, male/female warrior voices, Gothic BGM, Audio & Quick-Settings sheet, hit-stop, shake & Souls banners
+- [ ] Phase 4C: Cathedral ruins arena (pillars, corner braziers, mist), one-tap Enemy Danger Zone, auto-save/resume & warrior codex
+- [ ] Phase 5: Movie-grade epic attack VFX (slow-mo impact flash, class elemental strikes, dynamic clash lighting & ground fissures)
 
 ## Local Development
 

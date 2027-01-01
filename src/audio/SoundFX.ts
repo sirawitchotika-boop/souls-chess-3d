@@ -1,20 +1,32 @@
 /**
  * Mobile-tuned Dark Souls Web Audio engine + Android haptic feedback.
- * - Plays real CC0 1.0 recorded & mastered SFX, Gothic Cathedral BGM, and torch/wind ambience
- * - Unlocks reliably on Android Chrome (pointerup / touchend / click / keydown + silent kick buffer)
- * - Routes through phone-speaker EQ (+3 dB @ 1.5 kHz) + DynamicsCompressor so sounds punch clearly
- *   on small mobile speakers instead of vanishing into sub-bass
- * - Auto-pauses when browser tab is backgrounded, and falls back to midrange synth if still loading
+ * - Real CC0 studio Foley footsteps (light / heavy / hoof), warm chess settle, meaty melee cleaves,
+ *   and real human male/female warrior voice barks (attack grunts + defeat groans)
+ * - Live-adjustable Audio Settings persisted to localStorage (Music, SFX & Voices, Cathedral Wind, Haptics, Mute)
+ * - Warm mobile mastering curve (no harsh 1.5-2kHz tin-can boost) + Android Chrome gesture unlock
+ * - Auto-suspends cleanly when browser tab is backgrounded
  */
 
-const STORAGE_KEY = "souls_chess_muted";
+import type { StepWeight, VoiceGender } from "../scene/PieceRoster";
+
+const SETTINGS_KEY = "souls_chess_audio_v2";
+const LEGACY_MUTE_KEY = "souls_chess_muted";
 
 type CueKey =
   | "select"
   | "inspect"
   | "move"
+  | "step_light"
+  | "step_heavy"
+  | "step_hoof"
   | "swing"
   | "capture"
+  | "voice_atk_m1"
+  | "voice_atk_m2"
+  | "voice_hit_m1"
+  | "voice_hit_m2"
+  | "voice_atk_f"
+  | "voice_hit_f"
   | "check"
   | "promote"
   | "victory"
@@ -26,8 +38,17 @@ const SFX_KEYS: CueKey[] = [
   "select",
   "inspect",
   "move",
+  "step_light",
+  "step_heavy",
+  "step_hoof",
   "swing",
   "capture",
+  "voice_atk_m1",
+  "voice_atk_m2",
+  "voice_hit_m1",
+  "voice_hit_m2",
+  "voice_atk_f",
+  "voice_hit_f",
   "check",
   "promote",
   "victory",
@@ -40,8 +61,17 @@ const AUDIO_URLS: Record<CueKey, string> = {
   select: "./assets/audio/select.mp3",
   inspect: "./assets/audio/inspect.mp3",
   move: "./assets/audio/move.mp3",
+  step_light: "./assets/audio/step_light.mp3",
+  step_heavy: "./assets/audio/step_heavy.mp3",
+  step_hoof: "./assets/audio/step_hoof.mp3",
   swing: "./assets/audio/swing.mp3",
   capture: "./assets/audio/capture.mp3",
+  voice_atk_m1: "./assets/audio/voice_atk_m1.mp3",
+  voice_atk_m2: "./assets/audio/voice_atk_m2.mp3",
+  voice_hit_m1: "./assets/audio/voice_hit_m1.mp3",
+  voice_hit_m2: "./assets/audio/voice_hit_m2.mp3",
+  voice_atk_f: "./assets/audio/voice_atk_f.mp3",
+  voice_hit_f: "./assets/audio/voice_hit_f.mp3",
   check: "./assets/audio/check.mp3",
   promote: "./assets/audio/promote.mp3",
   victory: "./assets/audio/victory.mp3",
@@ -50,6 +80,14 @@ const AUDIO_URLS: Record<CueKey, string> = {
   ambience: "./assets/audio/ambience.mp3",
 };
 
+export interface AudioSettings {
+  muted: boolean;
+  musicVol: number;     // 0..1
+  sfxVol: number;       // 0..1 (SFX + Voices)
+  ambienceVol: number;  // 0..1 (Cathedral Wind, default 0 so BGM stays crisp)
+  haptics: boolean;
+}
+
 export interface SoundStatus {
   muted: boolean;
   ctxState: string;
@@ -57,23 +95,62 @@ export interface SoundStatus {
   totalBuffers: number;
   bgmPlaying: boolean;
   ambiencePlaying: boolean;
+  settings: AudioSettings;
 }
 
 export interface SoundController {
   isMuted: () => boolean;
   setMuted: (muted: boolean) => void;
   toggleMute: () => boolean;
+  getSettings: () => AudioSettings;
+  updateSettings: (patch: Partial<AudioSettings>) => AudioSettings;
   unlock: () => void;
   setDuelIntensity: (active: boolean) => void;
   playSelect: () => void;
   playInspect: () => void;
+  playFootstep: (weight?: StepWeight) => void;
   playMove: (heavy?: boolean) => void;
   playSwing: () => void;
+  playAttackVoice: (gender: VoiceGender) => void;
+  playDefeatVoice: (gender: VoiceGender) => void;
   playCaptureImpact: (heavy?: boolean) => void;
+  playPreviewClash: () => void;
   playCheck: () => void;
   playPromote: () => void;
   playGameOver: (victory: boolean) => void;
   getStatus: () => SoundStatus;
+}
+
+const DEFAULT_SETTINGS: AudioSettings = {
+  muted: false,
+  musicVol: 0.78,
+  sfxVol: 0.90,
+  ambienceVol: 0.0,
+  haptics: true,
+};
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
+}
+
+function loadSettings(): AudioSettings {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AudioSettings>;
+      return {
+        muted: Boolean(parsed.muted),
+        musicVol: clamp01(parsed.musicVol ?? DEFAULT_SETTINGS.musicVol),
+        sfxVol: clamp01(parsed.sfxVol ?? DEFAULT_SETTINGS.sfxVol),
+        ambienceVol: clamp01(parsed.ambienceVol ?? DEFAULT_SETTINGS.ambienceVol),
+        haptics: parsed.haptics !== false,
+      };
+    }
+    const legacyMute = window.localStorage.getItem(LEGACY_MUTE_KEY) === "1";
+    return { ...DEFAULT_SETTINGS, muted: legacyMute };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
 }
 
 export function createSoundFX(): SoundController {
@@ -86,7 +163,7 @@ export function createSoundFX(): SoundController {
   let bgmSource: AudioBufferSourceNode | null = null;
   let ambienceSource: AudioBufferSourceNode | null = null;
   let duelActive = false;
-  let muted = false;
+  let settings: AudioSettings = loadSettings();
 
   const rawBytes = new Map<CueKey, ArrayBuffer>();
   const buffers = new Map<CueKey, AudioBuffer>();
@@ -94,15 +171,48 @@ export function createSoundFX(): SoundController {
   let prefetchedSfx = false;
   let prefetchedLoops = false;
 
-  try {
-    muted = window.localStorage.getItem(STORAGE_KEY) === "1";
-  } catch {
-    muted = false;
-  }
+  const BGM_BASE_SCALE = 0.34;
+  const BGM_DUEL_SCALE = 0.44;
+  const AMBIENCE_SCALE = 0.28;
 
-  const BGM_BASE_VOL = 0.24;
-  const BGM_DUEL_VOL = 0.34;
-  const AMBIENCE_VOL = 0.21;
+  const saveSettings = () => {
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      window.localStorage.setItem(LEGACY_MUTE_KEY, settings.muted ? "1" : "0");
+    } catch {
+      // Ignore private mode errors
+    }
+  };
+
+  const targetBgmGain = () =>
+    settings.muted ? 0 : settings.musicVol * (duelActive ? BGM_DUEL_SCALE : BGM_BASE_SCALE);
+
+  const targetAmbienceGain = () =>
+    settings.muted ? 0 : settings.ambienceVol * AMBIENCE_SCALE;
+
+  const targetSfxGain = () =>
+    settings.muted ? 0 : settings.sfxVol * 1.05;
+
+  const applyGains = (rampSec = 0.05) => {
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    if (masterGain) {
+      masterGain.gain.cancelScheduledValues(t);
+      masterGain.gain.setTargetAtTime(settings.muted ? 0 : 1.12, t, rampSec);
+    }
+    if (sfxGain) {
+      sfxGain.gain.cancelScheduledValues(t);
+      sfxGain.gain.setTargetAtTime(targetSfxGain(), t, rampSec);
+    }
+    if (bgmGain) {
+      bgmGain.gain.cancelScheduledValues(t);
+      bgmGain.gain.setTargetAtTime(targetBgmGain(), t, rampSec);
+    }
+    if (ambienceGain) {
+      ambienceGain.gain.cancelScheduledValues(t);
+      ambienceGain.gain.setTargetAtTime(targetAmbienceGain(), t, rampSec);
+    }
+  };
 
   const prefetchKey = async (key: CueKey) => {
     if (rawBytes.has(key) || buffers.has(key)) return;
@@ -115,78 +225,73 @@ export function createSoundFX(): SoundController {
         void decodeKey(key);
       }
     } catch {
-      // Network error: procedural fallback remains available
+      // Fallback stays available
     }
   };
 
   const prefetchSfxNow = () => {
     if (prefetchedSfx) return;
     prefetchedSfx = true;
-    for (const k of SFX_KEYS) {
-      void prefetchKey(k);
-    }
+    for (const k of SFX_KEYS) void prefetchKey(k);
   };
 
   const prefetchLoopsSoon = () => {
     if (prefetchedLoops) return;
     prefetchedLoops = true;
-    for (const k of LOOP_KEYS) {
-      void prefetchKey(k);
+    for (const k of LOOP_KEYS) void prefetchKey(k);
+  };
+
+  const stopLoop = (key: "bgm" | "ambience") => {
+    if (key === "bgm" && bgmSource) {
+      try { bgmSource.stop(); } catch { /* ignore */ }
+      bgmSource = null;
+    } else if (key === "ambience" && ambienceSource) {
+      try { ambienceSource.stop(); } catch { /* ignore */ }
+      ambienceSource = null;
     }
   };
 
   const startLoopIfReady = (key: "bgm" | "ambience") => {
-    if (muted || !ctx || ctx.state !== "running") return;
+    if (settings.muted || !ctx || ctx.state !== "running") return;
     const buf = buffers.get(key);
     if (!buf) return;
 
-    if (key === "bgm" && !bgmSource && bgmGain) {
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-      src.connect(bgmGain);
-      const t = ctx.currentTime;
-      bgmGain.gain.cancelScheduledValues(t);
-      bgmGain.gain.setValueAtTime(0.001, t);
-      bgmGain.gain.linearRampToValueAtTime(duelActive ? BGM_DUEL_VOL : BGM_BASE_VOL, t + 1.4);
-      src.start(t);
-      src.onended = () => {
-        if (bgmSource === src) bgmSource = null;
-      };
-      bgmSource = src;
-    } else if (key === "ambience" && !ambienceSource && ambienceGain) {
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.loop = true;
-      src.connect(ambienceGain);
-      const t = ctx.currentTime;
-      ambienceGain.gain.cancelScheduledValues(t);
-      ambienceGain.gain.setValueAtTime(0.001, t);
-      ambienceGain.gain.linearRampToValueAtTime(AMBIENCE_VOL, t + 1.2);
-      src.start(t);
-      src.onended = () => {
-        if (ambienceSource === src) ambienceSource = null;
-      };
-      ambienceSource = src;
-    }
-  };
-
-  const stopLoops = () => {
-    if (bgmSource) {
-      try {
-        bgmSource.stop();
-      } catch {
-        // already stopped
+    if (key === "bgm") {
+      if (settings.musicVol <= 0.005) {
+        stopLoop("bgm");
+        return;
       }
-      bgmSource = null;
-    }
-    if (ambienceSource) {
-      try {
-        ambienceSource.stop();
-      } catch {
-        // already stopped
+      if (!bgmSource && bgmGain) {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.connect(bgmGain);
+        const t = ctx.currentTime;
+        bgmGain.gain.cancelScheduledValues(t);
+        bgmGain.gain.setValueAtTime(0.001, t);
+        bgmGain.gain.linearRampToValueAtTime(targetBgmGain(), t + 1.2);
+        src.start(t);
+        src.onended = () => { if (bgmSource === src) bgmSource = null; };
+        bgmSource = src;
       }
-      ambienceSource = null;
+    } else if (key === "ambience") {
+      if (settings.ambienceVol <= 0.005) {
+        stopLoop("ambience");
+        return;
+      }
+      if (!ambienceSource && ambienceGain) {
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+        src.connect(ambienceGain);
+        const t = ctx.currentTime;
+        ambienceGain.gain.cancelScheduledValues(t);
+        ambienceGain.gain.setValueAtTime(0.001, t);
+        ambienceGain.gain.linearRampToValueAtTime(targetAmbienceGain(), t + 1.1);
+        src.start(t);
+        src.onended = () => { if (ambienceSource === src) ambienceSource = null; };
+        ambienceSource = src;
+      }
     }
   };
 
@@ -196,14 +301,13 @@ export function createSoundFX(): SoundController {
     if (!bytes) return;
     decoding.add(key);
     try {
-      // Slice copy because decodeAudioData detaches the passed ArrayBuffer in Chrome
       const decoded = await ctx.decodeAudioData(bytes.slice(0));
       buffers.set(key, decoded);
       if (key === "bgm" || key === "ambience") {
         startLoopIfReady(key);
       }
     } catch {
-      // Keep fallback available
+      // Ignore corrupt/cancelled decode
     } finally {
       decoding.delete(key);
     }
@@ -224,42 +328,41 @@ export function createSoundFX(): SoundController {
     if (!ctx) {
       ctx = new AudioCtx();
 
-      // Mobile-speaker friendly mastering chain:
-      // bus -> gentle highpass (125 Hz) -> midrange clarity boost (+3 dB @ 1.5 kHz) -> compressor -> master -> out
+      // Warm, natural mobile mastering chain (avoids harsh 1.5-2kHz tin-can resonance)
       const hp = ctx.createBiquadFilter();
       hp.type = "highpass";
-      hp.frequency.value = 125;
+      hp.frequency.value = 100;
 
-      const eq = ctx.createBiquadFilter();
-      eq.type = "peaking";
-      eq.frequency.value = 1500;
-      eq.Q.value = 1.0;
-      eq.gain.value = 3.0;
+      const warmEq = ctx.createBiquadFilter();
+      warmEq.type = "peaking";
+      warmEq.frequency.value = 380;
+      warmEq.Q.value = 0.9;
+      warmEq.gain.value = 1.6;
 
       const comp = ctx.createDynamicsCompressor();
       comp.threshold.value = -14;
-      comp.knee.value = 12;
-      comp.ratio.value = 4;
-      comp.attack.value = 0.004;
-      comp.release.value = 0.14;
+      comp.knee.value = 14;
+      comp.ratio.value = 3.5;
+      comp.attack.value = 0.005;
+      comp.release.value = 0.16;
 
       masterGain = ctx.createGain();
-      masterGain.gain.value = muted ? 0 : 1.15;
+      masterGain.gain.value = settings.muted ? 0 : 1.12;
 
       sfxGain = ctx.createGain();
-      sfxGain.gain.value = 1.0;
+      sfxGain.gain.value = targetSfxGain();
 
       bgmGain = ctx.createGain();
-      bgmGain.gain.value = BGM_BASE_VOL;
+      bgmGain.gain.value = targetBgmGain();
 
       ambienceGain = ctx.createGain();
-      ambienceGain.gain.value = AMBIENCE_VOL;
+      ambienceGain.gain.value = targetAmbienceGain();
 
       sfxGain.connect(hp);
       bgmGain.connect(hp);
       ambienceGain.connect(hp);
-      hp.connect(eq);
-      eq.connect(comp);
+      hp.connect(warmEq);
+      warmEq.connect(comp);
       comp.connect(masterGain);
       masterGain.connect(ctx.destination);
 
@@ -283,7 +386,7 @@ export function createSoundFX(): SoundController {
   const unlock = () => {
     prefetchSfxNow();
     prefetchLoopsSoon();
-    if (muted) return;
+    if (settings.muted) return;
 
     const c = ensureGraph();
     if (!c) return;
@@ -296,16 +399,14 @@ export function createSoundFX(): SoundController {
 
     if (c.state === "suspended") {
       kickHardwareAudio(c);
-      c.resume()
-        .then(afterRunning)
-        .catch(() => {});
+      c.resume().then(afterRunning).catch(() => {});
     } else if (c.state === "running") {
       afterRunning();
     }
   };
 
   const vibrate = (pattern: number | number[]) => {
-    if (muted) return;
+    if (settings.muted || !settings.haptics) return;
     try {
       if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
         navigator.vibrate(pattern);
@@ -315,14 +416,13 @@ export function createSoundFX(): SoundController {
     }
   };
 
-  // Phone-speaker audible midrange fallback (used only if an MP3 hasn't finished decoding yet)
-  const playMidFallback = (freqStart: number, freqEnd: number, dur: number, gainPeak: number) => {
-    if (muted || !ctx || !sfxGain) return;
+  const playWarmFallback = (freqStart: number, freqEnd: number, dur: number, gainPeak: number) => {
+    if (settings.muted || settings.sfxVol <= 0.005 || !ctx || !sfxGain) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = "triangle";
     osc.frequency.setValueAtTime(freqStart, t);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(180, freqEnd), t + dur);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(140, freqEnd), t + dur);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(gainPeak, t + 0.008);
@@ -333,8 +433,8 @@ export function createSoundFX(): SoundController {
     osc.stop(t + dur + 0.02);
   };
 
-  const playBuffer = (key: CueKey, volume = 1.0, rateMin = 1.0, rateMax = 1.0): boolean => {
-    if (muted) return false;
+  const playBuffer = (key: CueKey, volume = 1.0, rateMin = 1.0, rateMax = 1.0, delaySec = 0): boolean => {
+    if (settings.muted || settings.sfxVol <= 0.005) return false;
     const c = ensureGraph();
     if (!c || !sfxGain) return false;
     if (c.state === "suspended") {
@@ -354,69 +454,73 @@ export function createSoundFX(): SoundController {
     g.gain.value = volume;
     src.connect(g);
     g.connect(sfxGain);
-    src.start(c.currentTime);
+    src.start(c.currentTime + delaySec);
     return true;
   };
 
-  const duckBgmBriefly = (duckVol: number, holdSec: number) => {
-    if (!ctx || !bgmGain || muted) return;
+  const duckBgmBriefly = (duckFactor: number, holdSec: number) => {
+    if (!ctx || !bgmGain || settings.muted || settings.musicVol <= 0.005) return;
     const t = ctx.currentTime;
     bgmGain.gain.cancelScheduledValues(t);
-    bgmGain.gain.setTargetAtTime(duckVol, t, 0.06);
-    bgmGain.gain.setTargetAtTime(duelActive ? BGM_DUEL_VOL : BGM_BASE_VOL, t + holdSec, 0.45);
+    bgmGain.gain.setTargetAtTime(targetBgmGain() * duckFactor, t, 0.06);
+    bgmGain.gain.setTargetAtTime(targetBgmGain(), t + holdSec, 0.45);
   };
 
-  // Start prefetching lightweight SFX immediately on page load so tap #1 plays real audio
   prefetchSfxNow();
-  window.setTimeout(prefetchLoopsSoon, 650);
+  window.setTimeout(prefetchLoopsSoon, 550);
 
-  // Android Chrome requires AudioContext.resume() on release/click gestures (not only pointerdown)
   const gestureUnlock = () => unlock();
   window.addEventListener("pointerup", gestureUnlock, { passive: true });
   window.addEventListener("touchend", gestureUnlock, { passive: true });
   window.addEventListener("click", gestureUnlock, { passive: true });
   window.addEventListener("keydown", gestureUnlock, { passive: true });
 
-  // Pause audio cleanly when user switches tabs or locks their phone
   document.addEventListener("visibilitychange", () => {
     if (!ctx) return;
     if (document.visibilityState === "hidden") {
-      if (ctx.state === "running") {
-        ctx.suspend().catch(() => {});
-      }
-    } else if (!muted && ctx.state === "suspended") {
+      if (ctx.state === "running") ctx.suspend().catch(() => {});
+    } else if (!settings.muted && ctx.state === "suspended") {
       ctx.resume().catch(() => {});
     }
   });
 
   return {
-    isMuted: () => muted,
+    isMuted: () => settings.muted,
 
-    setMuted(next: boolean) {
-      muted = next;
-      try {
-        window.localStorage.setItem(STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // Ignore storage errors
-      }
-      if (ctx && masterGain) {
-        const t = ctx.currentTime;
-        masterGain.gain.cancelScheduledValues(t);
-        masterGain.gain.setTargetAtTime(next ? 0 : 1.15, t, 0.04);
-      }
-      if (next) {
-        stopLoops();
+    getSettings: () => ({ ...settings }),
+
+    updateSettings(patch: Partial<AudioSettings>): AudioSettings {
+      settings = {
+        muted: patch.muted !== undefined ? Boolean(patch.muted) : settings.muted,
+        musicVol: patch.musicVol !== undefined ? clamp01(patch.musicVol) : settings.musicVol,
+        sfxVol: patch.sfxVol !== undefined ? clamp01(patch.sfxVol) : settings.sfxVol,
+        ambienceVol: patch.ambienceVol !== undefined ? clamp01(patch.ambienceVol) : settings.ambienceVol,
+        haptics: patch.haptics !== undefined ? Boolean(patch.haptics) : settings.haptics,
+      };
+      saveSettings();
+
+      if (settings.muted) {
+        stopLoop("bgm");
+        stopLoop("ambience");
       } else {
         unlock();
+        if (settings.musicVol <= 0.005) stopLoop("bgm");
+        else startLoopIfReady("bgm");
+        if (settings.ambienceVol <= 0.005) stopLoop("ambience");
+        else startLoopIfReady("ambience");
       }
+      applyGains(0.05);
+      return { ...settings };
+    },
+
+    setMuted(next: boolean) {
+      this.updateSettings({ muted: next });
     },
 
     toggleMute() {
-      const next = !muted;
-      this.setMuted(next);
-      if (!next) {
-        this.playSelect();
-      }
+      const next = !settings.muted;
+      this.updateSettings({ muted: next });
+      if (!next) this.playSelect();
       return next;
     },
 
@@ -424,85 +528,124 @@ export function createSoundFX(): SoundController {
 
     setDuelIntensity(active: boolean) {
       duelActive = active;
-      if (!ctx || !bgmGain || muted) return;
+      if (!ctx || !bgmGain || settings.muted) return;
       const t = ctx.currentTime;
       bgmGain.gain.cancelScheduledValues(t);
-      bgmGain.gain.setTargetAtTime(active ? BGM_DUEL_VOL : BGM_BASE_VOL, t, 0.25);
+      bgmGain.gain.setTargetAtTime(targetBgmGain(), t, 0.25);
     },
 
     playSelect() {
-      vibrate(10);
-      if (!playBuffer("select", 0.92, 0.96, 1.06)) {
-        playMidFallback(760, 420, 0.055, 0.35);
+      vibrate(8);
+      if (!playBuffer("select", 0.72, 0.96, 1.05)) {
+        playWarmFallback(480, 290, 0.05, 0.24);
       }
     },
 
     playInspect() {
-      vibrate(8);
-      if (!playBuffer("inspect", 0.78, 0.97, 1.03)) {
-        playMidFallback(620, 560, 0.12, 0.25);
+      vibrate(7);
+      if (!playBuffer("inspect", 0.65, 0.97, 1.03)) {
+        playWarmFallback(560, 500, 0.11, 0.20);
+      }
+    },
+
+    playFootstep(weight: StepWeight = "light") {
+      if (weight === "heavy") {
+        playBuffer("step_heavy", 0.78, 0.90, 1.04);
+      } else if (weight === "hoof") {
+        playBuffer("step_hoof", 0.72, 0.94, 1.08);
+      } else {
+        playBuffer("step_light", 0.62, 0.92, 1.08);
       }
     },
 
     playMove(heavy = false) {
-      vibrate(heavy ? 22 : 14);
-      const vol = heavy ? 1.15 : 0.95;
-      const rateMin = heavy ? 0.84 : 0.94;
-      const rateMax = heavy ? 0.92 : 1.05;
+      vibrate(heavy ? 18 : 11);
+      const vol = heavy ? 0.88 : 0.72;
+      const rateMin = heavy ? 0.84 : 0.95;
+      const rateMax = heavy ? 0.94 : 1.05;
       if (!playBuffer("move", vol, rateMin, rateMax)) {
-        playMidFallback(heavy ? 320 : 420, 190, 0.16, 0.45);
+        playWarmFallback(heavy ? 240 : 320, 150, 0.14, 0.30);
       }
     },
 
     playSwing() {
-      if (!playBuffer("swing", 0.88, 0.94, 1.08)) {
-        playMidFallback(920, 340, 0.18, 0.28);
+      if (!playBuffer("swing", 0.82, 0.93, 1.07)) {
+        playWarmFallback(640, 260, 0.16, 0.22);
+      }
+    },
+
+    playAttackVoice(gender: VoiceGender) {
+      if (gender === "f") {
+        playBuffer("voice_atk_f", 0.88, 0.96, 1.05);
+      } else {
+        const key: CueKey = Math.random() < 0.5 ? "voice_atk_m1" : "voice_atk_m2";
+        playBuffer(key, 0.90, 0.92, 1.05);
+      }
+    },
+
+    playDefeatVoice(gender: VoiceGender) {
+      if (gender === "f") {
+        playBuffer("voice_hit_f", 0.92, 0.96, 1.04, 0.04);
+      } else {
+        const key: CueKey = Math.random() < 0.5 ? "voice_hit_m1" : "voice_hit_m2";
+        playBuffer(key, 0.94, 0.92, 1.04, 0.04);
       }
     },
 
     playCaptureImpact(heavy = false) {
-      vibrate(heavy ? [24, 30, 62] : [18, 26, 44]);
-      const vol = heavy ? 1.32 : 1.12;
-      const rateMin = heavy ? 0.86 : 0.95;
-      const rateMax = heavy ? 0.95 : 1.06;
+      vibrate(heavy ? [22, 28, 56] : [16, 24, 40]);
+      const vol = heavy ? 1.18 : 1.02;
+      const rateMin = heavy ? 0.88 : 0.95;
+      const rateMax = heavy ? 0.96 : 1.05;
       if (!playBuffer("capture", vol, rateMin, rateMax)) {
-        playMidFallback(1150, 260, 0.28, 0.55);
+        playWarmFallback(420, 160, 0.24, 0.45);
       }
     },
 
+    playPreviewClash() {
+      this.unlock();
+      this.playSwing();
+      this.playAttackVoice("m");
+      window.setTimeout(() => {
+        this.playCaptureImpact(true);
+        this.playDefeatVoice("m");
+      }, 210);
+    },
+
     playCheck() {
-      vibrate([36, 52, 46]);
-      duckBgmBriefly(0.11, 1.6);
-      if (!playBuffer("check", 1.15, 0.98, 1.02)) {
-        playMidFallback(520, 480, 0.75, 0.5);
+      vibrate([32, 48, 42]);
+      duckBgmBriefly(0.35, 1.6);
+      if (!playBuffer("check", 1.02, 0.98, 1.02)) {
+        playWarmFallback(480, 440, 0.72, 0.40);
       }
     },
 
     playPromote() {
-      vibrate([22, 32, 38]);
-      duckBgmBriefly(0.13, 1.4);
-      if (!playBuffer("promote", 1.12, 1.0, 1.0)) {
-        playMidFallback(587, 880, 0.45, 0.45);
+      vibrate([20, 30, 34]);
+      duckBgmBriefly(0.42, 1.4);
+      if (!playBuffer("promote", 1.02, 1.0, 1.0)) {
+        playWarmFallback(520, 780, 0.45, 0.38);
       }
     },
 
     playGameOver(victory: boolean) {
-      vibrate(victory ? [30, 45, 30, 45, 75] : [80, 60, 120]);
-      duckBgmBriefly(0.06, 2.4);
+      vibrate(victory ? [28, 42, 28, 42, 70] : [75, 55, 110]);
+      duckBgmBriefly(0.22, 2.4);
       const key: CueKey = victory ? "victory" : "defeat";
-      if (!playBuffer(key, 1.2, 1.0, 1.0)) {
-        playMidFallback(victory ? 587 : 310, victory ? 880 : 195, 1.1, 0.5);
+      if (!playBuffer(key, 1.08, 1.0, 1.0)) {
+        playWarmFallback(victory ? 520 : 280, victory ? 780 : 170, 1.0, 0.42);
       }
     },
 
     getStatus(): SoundStatus {
       return {
-        muted,
+        muted: settings.muted,
         ctxState: ctx ? ctx.state : "uninitialized",
         loadedBuffers: buffers.size,
         totalBuffers: SFX_KEYS.length + LOOP_KEYS.length,
         bgmPlaying: Boolean(bgmSource),
         ambiencePlaying: Boolean(ambienceSource),
+        settings: { ...settings },
       };
     },
   };

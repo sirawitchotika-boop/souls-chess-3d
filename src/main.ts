@@ -5,11 +5,30 @@ import { createBoardStage, getBaseTopY, squareToWorld, TILE_SIZE } from "./scene
 import { createRigPool, type LoadedKing } from "./scene/CharacterRig";
 import { createCombatVFX } from "./scene/CombatVFX";
 import { createBoardBurstVFX } from "./scene/BoardBurstVFX";
-import { PIECE_ROSTER, type PieceSide, type PieceSpec, type PieceType } from "./scene/PieceRoster";
+import {
+  getPieceStepWeight,
+  getPieceVoiceGender,
+  PIECE_ROSTER,
+  type PieceSide,
+  type PieceSpec,
+  type PieceType,
+} from "./scene/PieceRoster";
 import { chooseAIMove, type AIDifficulty } from "./game/ChessAI";
 import { createSoundFX } from "./audio/SoundFX";
 
 type CamPreset = "board" | "hero" | "top";
+type ActionCamMode = "all" | "major" | "off";
+
+const CAM_MODE_STORAGE_KEY = "souls_chess_cam_mode";
+function loadActionCamMode(): ActionCamMode {
+  try {
+    const v = window.localStorage.getItem(CAM_MODE_STORAGE_KEY);
+    if (v === "all" || v === "major" || v === "off") return v;
+  } catch {
+    // Ignore storage errors
+  }
+  return "all";
+}
 
 interface BoardPiece {
   side: PieceSide;
@@ -84,6 +103,18 @@ const btnSound = document.getElementById("btnSound") as HTMLButtonElement;
 
 const promoDialog = document.getElementById("promoDialog") as HTMLDialogElement;
 const newGameDialog = document.getElementById("newGameDialog") as HTMLDialogElement;
+const settingsDialog = document.getElementById("settingsDialog") as HTMLDialogElement;
+const btnMuteAll = document.getElementById("btnMuteAll") as HTMLButtonElement;
+const rangeMusic = document.getElementById("rangeMusic") as HTMLInputElement;
+const valMusic = document.getElementById("valMusic")!;
+const rangeSfx = document.getElementById("rangeSfx") as HTMLInputElement;
+const valSfx = document.getElementById("valSfx")!;
+const rangeAmbience = document.getElementById("rangeAmbience") as HTMLInputElement;
+const valAmbience = document.getElementById("valAmbience")!;
+const btnHaptics = document.getElementById("btnHaptics") as HTMLButtonElement;
+const camModeHint = document.getElementById("camModeHint")!;
+const btnTestAudio = document.getElementById("btnTestAudio") as HTMLButtonElement;
+const btnCloseSettings = document.getElementById("btnCloseSettings") as HTMLButtonElement;
 const toastEl = document.getElementById("toast")!;
 
 let bannerTimer: number | null = null;
@@ -293,7 +324,7 @@ async function boot() {
   }
 
   let aiDifficulty: AIDifficulty = "medium";
-  let actionCamEnabled = true;
+  let actionCamMode: ActionCamMode = loadActionCamMode();
   let camPreset: CamPreset = "board";
   let selectedSquare: Square | null = null;
   let inspectedEnemySquare: Square | null = null;
@@ -537,7 +568,12 @@ async function boot() {
       selectedLabel.textContent = chess.turn() === "w" ? "Tap White to move · Black to inspect" : "Abyssal Legion advancing…";
     }
 
-    camStatePill.textContent = actionCamEnabled ? "Action-Cam: ON" : "Fast Mode";
+    camStatePill.textContent =
+      actionCamMode === "all"
+        ? "Action-Cam: All"
+        : actionCamMode === "major"
+          ? "Action-Cam: Major"
+          : "Fast Mode";
     lastMovePill.textContent = lastMove
       ? `Last: ${lastMove.moveNum}${lastMove.side === "w" ? "." : "…"} ${lastMove.san}`
       : "Opening Position";
@@ -774,6 +810,9 @@ async function boot() {
     };
 
     // === CASE 1: QUIET MOVE OR CASTLING (uses fast LOD rig for smooth 60 FPS march) ===
+    const stepWeight = getPieceStepWeight(attacker.type);
+    const stepCadence = stepWeight === "heavy" ? 0.24 : 0.19;
+
     if (!defender) {
       const atkRig = mountAnimatedRig(attacker, false);
       if (castleRook) {
@@ -783,6 +822,8 @@ async function boot() {
 
       const dur = Math.max(0.42, Math.min(0.86, 0.30 + dist * 0.082));
       let elapsed = 0;
+      let nextStepT = 0.07;
+      let knightLeapt = false;
       const startYaw = atkRig.root.rotation.y;
       atkRig.play("move");
 
@@ -791,6 +832,17 @@ async function boot() {
           elapsed += dt;
           const p = Math.min(1, elapsed / dur);
           const e = smoothstep01(p);
+
+          if (isKnight) {
+            if (!knightLeapt && p >= 0.08) {
+              knightLeapt = true;
+              sound.playFootstep("hoof");
+            }
+          } else if (elapsed >= nextStepT && p < 0.86) {
+            sound.playFootstep(stepWeight);
+            nextStepT += stepCadence;
+          }
+
           const arcY = isKnight ? Math.sin(p * Math.PI) * 1.15 : 0;
           atkRig.root.position.set(
             THREE.MathUtils.lerp(startPos.x, endPos.x, e),
@@ -830,10 +882,16 @@ async function boot() {
       return;
     }
 
-    // === CASE 2: CAPTURE DUEL (uses full PBR Hero rigs when Action-Cam is ON!) ===
-    const useHeroRigs = actionCamEnabled;
+    // === CASE 2: CAPTURE DUEL (uses full PBR Hero rigs when Action-Cam triggers!) ===
+    const useActionCam =
+      actionCamMode === "all" ||
+      (actionCamMode === "major" && (defender.type !== "p" || chess.inCheck() || chess.isCheckmate()));
+    const useHeroRigs = useActionCam;
     const isHeavyCapture =
       defender.type === "q" || defender.type === "r" || attacker.type === "q" || chess.isCheckmate();
+    const atkVoice = getPieceVoiceGender(attacker.type);
+    const defVoice = getPieceVoiceGender(defender.type);
+
     const atkRig = mountAnimatedRig(attacker, useHeroRigs);
     const defRig = mountAnimatedRig(defender, useHeroRigs);
 
@@ -861,7 +919,7 @@ async function boot() {
     duelCamPos.y = 2.05;
     const duelCamTarget = new THREE.Vector3(duelMid.x, 1.05, duelMid.z);
 
-    if (actionCamEnabled) {
+    if (useActionCam) {
       controls.enabled = false;
       camLerpTarget = null;
       sound.setDuelIntensity(true);
@@ -872,13 +930,14 @@ async function boot() {
       stageBottomHud.style.display = "none";
     }
 
-    const approachDur = actionCamEnabled
+    const approachDur = useActionCam
       ? Math.max(0.32, Math.min(0.68, totalDist * 0.08))
       : Math.max(0.24, Math.min(0.42, totalDist * 0.055));
-    const claimDur = actionCamEnabled ? 0.34 : 0.22;
+    const claimDur = useActionCam ? 0.34 : 0.22;
 
     let phase: "approach" | "strike" | "claim" = "approach";
     let phaseT = 0;
+    let nextApproachStepT = 0.07;
     let defenderHit = false;
     let postHitT = 0;
     const startYaw = atkRig.root.rotation.y;
@@ -890,10 +949,11 @@ async function boot() {
       if (!silent && !defenderHit) {
         defenderHit = true;
         sound.playCaptureImpact(isHeavyCapture);
+        sound.playDefeatVoice(defVoice);
         burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
         addCameraShake(isHeavyCapture ? 0.52 : 0.34);
       }
-      if (actionCamEnabled) {
+      if (useActionCam) {
         camLerpTarget = { pos: savedCamPos, target: savedCamTarget };
       }
       finishMoveCommon(silent);
@@ -906,6 +966,11 @@ async function boot() {
         if (phase === "approach") {
           const p = Math.min(1, phaseT / approachDur);
           const e = smoothstep01(p);
+          if (phaseT >= nextApproachStepT && p < 0.88) {
+            sound.playFootstep(stepWeight);
+            nextApproachStepT += isKnight ? 9.0 : stepCadence;
+          }
+
           const arcY = isKnight ? Math.sin(p * Math.PI) * 1.1 : 0;
           atkRig.root.position.set(
             THREE.MathUtils.lerp(startPos.x, strikePos.x, e),
@@ -915,7 +980,7 @@ async function boot() {
           atkRig.root.rotation.y = lerpAngle(startYaw, atkFaceYaw, Math.min(1, p * 3.5));
           defRig.root.rotation.y = lerpAngle(defStartYaw, defFaceYaw, e);
 
-          if (actionCamEnabled) {
+          if (useActionCam) {
             camera.position.lerp(duelCamPos, Math.min(1, dt * 6.5));
             controls.target.lerp(duelCamTarget, Math.min(1, dt * 7.5));
             camera.lookAt(controls.target);
@@ -929,6 +994,7 @@ async function boot() {
             defRig.root.rotation.y = defFaceYaw;
             atkRig.play("attack");
             sound.playSwing();
+            sound.playAttackVoice(atkVoice);
 
             vfx.resetCombat();
             vfx.group.visible = true;
@@ -944,7 +1010,7 @@ async function boot() {
         }
 
         if (phase === "strike") {
-          if (actionCamEnabled) {
+          if (useActionCam) {
             camera.position.lerp(duelCamPos, Math.min(1, dt * 6.0));
             controls.target.lerp(duelCamTarget, Math.min(1, dt * 6.5));
             camera.lookAt(controls.target);
@@ -955,6 +1021,7 @@ async function boot() {
             defenderHit = true;
             defRig.play("defeat");
             sound.playCaptureImpact(isHeavyCapture);
+            sound.playDefeatVoice(defVoice);
             burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
             triggerHitStop(isHeavyCapture ? 0.095 : 0.072);
             addCameraShake(isHeavyCapture ? 0.78 : 0.52);
@@ -968,7 +1035,7 @@ async function boot() {
             }
           }
 
-          const strikeDone = actionCamEnabled
+          const strikeDone = useActionCam
             ? (atkRig.isAttackComplete() && postHitT >= 0.62) || phaseT >= 1.55
             : (defenderHit && postHitT >= 0.36) || phaseT >= 0.85;
 
@@ -994,7 +1061,7 @@ async function boot() {
         );
         atkRig.root.rotation.y = lerpAngle(atkFaceYaw, finalYaw, e);
 
-        if (actionCamEnabled) {
+        if (useActionCam) {
           camera.position.lerp(savedCamPos, Math.min(1, dt * 5.2));
           controls.target.lerp(savedCamTarget, Math.min(1, dt * 5.2));
           camera.lookAt(controls.target);
@@ -1250,12 +1317,74 @@ async function boot() {
     showToast("Move undone");
   });
 
-  btnActionCam.addEventListener("click", () => {
-    actionCamEnabled = !actionCamEnabled;
-    btnActionCam.setAttribute("aria-pressed", String(actionCamEnabled));
-    actionCamTxt.textContent = actionCamEnabled ? "Action-Cam" : "Fast Mode";
+  const CAM_MODE_LABELS: Record<ActionCamMode, { btn: string; pill: string; hint: string; toast: string }> = {
+    all: {
+      btn: "Cam: All",
+      pill: "Action-Cam: All",
+      hint: "Every capture",
+      toast: "Action-Cam: All captures",
+    },
+    major: {
+      btn: "Cam: Major",
+      pill: "Action-Cam: Major",
+      hint: "Non-pawn & mate captures",
+      toast: "Action-Cam: Major pieces & mates",
+    },
+    off: {
+      btn: "Fast Mode",
+      pill: "Fast Mode",
+      hint: "No close-up camera",
+      toast: "Fast captures enabled",
+    },
+  };
+
+  const syncSettingsUI = () => {
+    const s = sound.getSettings();
+    const audioEnabled = !s.muted;
+    btnSound.setAttribute("aria-pressed", String(audioEnabled));
+    btnSound.setAttribute("aria-label", audioEnabled ? "Audio and settings" : "Audio muted — open settings");
+
+    btnMuteAll.setAttribute("aria-pressed", String(s.muted));
+    btnMuteAll.textContent = s.muted ? "Unmute" : "Mute All";
+
+    const mPct = Math.round(s.musicVol * 100);
+    const sPct = Math.round(s.sfxVol * 100);
+    const aPct = Math.round(s.ambienceVol * 100);
+    rangeMusic.value = String(mPct);
+    valMusic.textContent = `${mPct}%`;
+    rangeSfx.value = String(sPct);
+    valSfx.textContent = `${sPct}%`;
+    rangeAmbience.value = String(aPct);
+    valAmbience.textContent = aPct === 0 ? "OFF" : `${aPct}%`;
+
+    btnHaptics.setAttribute("aria-pressed", String(s.haptics));
+    btnHaptics.textContent = s.haptics ? "ON" : "OFF";
+
+    const meta = CAM_MODE_LABELS[actionCamMode];
+    btnActionCam.setAttribute("aria-pressed", String(actionCamMode !== "off"));
+    actionCamTxt.textContent = meta.btn;
+    camModeHint.textContent = meta.hint;
+    document.querySelectorAll<HTMLButtonElement>("[data-cam-mode]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.camMode === actionCamMode));
+    });
+  };
+
+  const setActionCamMode = (mode: ActionCamMode, announce = true) => {
+    actionCamMode = mode;
+    try {
+      window.localStorage.setItem(CAM_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage errors
+    }
+    syncSettingsUI();
     updateHud();
-    showToast(actionCamEnabled ? "Action-Cam duels enabled" : "Fast captures enabled");
+    if (announce) showToast(CAM_MODE_LABELS[mode].toast);
+  };
+
+  btnActionCam.addEventListener("click", () => {
+    const next: ActionCamMode =
+      actionCamMode === "all" ? "major" : actionCamMode === "major" ? "off" : "all";
+    setActionCamMode(next, true);
   });
 
   btnSkipDuel.addEventListener("click", () => {
@@ -1279,17 +1408,61 @@ async function boot() {
     });
   });
 
-  const syncSoundButton = () => {
-    const enabled = !sound.isMuted();
-    btnSound.setAttribute("aria-pressed", String(enabled));
-    btnSound.setAttribute("aria-label", enabled ? "Mute sound and haptics" : "Enable sound and haptics");
-  };
-  syncSoundButton();
+  syncSettingsUI();
 
   btnSound.addEventListener("click", () => {
+    sound.unlock();
+    syncSettingsUI();
+    settingsDialog.showModal();
+  });
+
+  btnMuteAll.addEventListener("click", () => {
     const muted = sound.toggleMute();
-    syncSoundButton();
-    showToast(muted ? "Sound & haptics muted" : "Sound & haptics on");
+    syncSettingsUI();
+    showToast(muted ? "All audio & haptics muted" : "Audio & haptics enabled");
+  });
+
+  rangeMusic.addEventListener("input", () => {
+    const vol = Number(rangeMusic.value) / 100;
+    sound.updateSettings({ musicVol: vol, muted: false });
+    syncSettingsUI();
+  });
+
+  rangeSfx.addEventListener("input", () => {
+    const vol = Number(rangeSfx.value) / 100;
+    sound.updateSettings({ sfxVol: vol, muted: false });
+    syncSettingsUI();
+  });
+
+  rangeAmbience.addEventListener("input", () => {
+    const vol = Number(rangeAmbience.value) / 100;
+    sound.updateSettings({ ambienceVol: vol, muted: false });
+    syncSettingsUI();
+  });
+
+  btnHaptics.addEventListener("click", () => {
+    const cur = sound.getSettings().haptics;
+    sound.updateSettings({ haptics: !cur });
+    syncSettingsUI();
+    if (!cur) sound.playSelect();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-cam-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setActionCamMode(btn.dataset.camMode as ActionCamMode, false);
+    });
+  });
+
+  btnTestAudio.addEventListener("click", () => {
+    if (sound.isMuted()) {
+      sound.updateSettings({ muted: false });
+      syncSettingsUI();
+    }
+    sound.playPreviewClash();
+  });
+
+  btnCloseSettings.addEventListener("click", () => {
+    settingsDialog.close();
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-cam]").forEach((btn) => {
@@ -1459,7 +1632,8 @@ async function boot() {
 
     // Trauma-damped camera shake applied purely around render so OrbitControls target/position never drift
     if (shakeTrauma > 0.002) {
-      const mag = shakeTrauma * shakeTrauma * (activeAnim && actionCamEnabled ? 0.24 : 0.34);
+      const inCloseDuel = duelHud.classList.contains("active");
+      const mag = shakeTrauma * shakeTrauma * (inCloseDuel ? 0.24 : 0.34);
       const sx = Math.sin(elapsedSec * 67.0) * mag;
       const sy = Math.cos(elapsedSec * 83.0) * mag * 0.72;
       const sz = Math.sin(elapsedSec * 53.0 + 1.4) * mag;

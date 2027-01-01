@@ -1,17 +1,23 @@
 # Audio Asset Attribution (CC0 1.0 Public Domain)
 
-All audio assets in `public/assets/audio/` are sourced from CC0 1.0 Public Domain libraries and mastered with `ffmpeg` for mobile speaker clarity and compact transfer size (~422 KB total).
+All audio assets in `public/assets/audio/` are sourced from verified CC0 1.0 Public Domain libraries (real studio Foley recordings, real human voice actors, and cathedral music) and mastered with `ffmpeg` for warm mobile speaker clarity (~474 KB total).
 
 | File | Cue | Source & License |
 |---|---|---|
 | `bgm.mp3` | Gothic cathedral organ & dark cello loop | OpenAssets `wave11-music-horror-roguelike/mus-cathedral-warden-p1` (CC0 1.0) |
-| `ambience.mp3` | Torch sconce fire crackle + cavern wind loop | OpenAssets `hr9-sfx-ancient-egyptian-tomb-desert/sfx-hr9-egy-torch-sconce-oil-loop` + `hexp43r3-sfx-sandstorm-desert-wind/sfx-ds43-canyon-arch-wind-loop` (CC0 1.0) |
-| `capture.mp3` | Steel-on-steel clash + granite crunch | OpenAssets `common-game-impacts-ui-sfx/metal-hit-clang-01` + `stone-hit-impact-01` (CC0 1.0) |
-| `swing.mp3` | Heavy blade slash whoosh | OpenAssets `wave9-sfx-combat-weapons/sfx-sword-slash-heavy` (CC0 1.0) |
-| `move.mp3` | Grounded stone slab footstep & settle | OpenAssets `hexp43-sfx-footsteps-cozy-chimes/sfx-fc43-step-garden-stone-slab` + `stone-hit-impact-01` (CC0 1.0) |
-| `select.mp3` | Tactile UI piece selection click | Kenney Interface Sounds `click_002.wav` (CC0 1.0) |
+| `ambience.mp3` | Soft cathedral hall wind loop | BigSoundBank `0154 — Strong wind #4` by Joseph Sardin (CC0 1.0) |
+| `swing.mp3` | Real steel sword through air | BigSoundBank `0128 — Sword Through the Air` by Joseph Sardin (CC0 1.0) |
+| `capture.mp3` | Meaty melee cleave + armor collapse | BigSoundBank `0127` + `0705` + OpenAssets `sfx-blade42-flesh-chainmail-cut-slice` & `sfx-blade42-armored-knight-collapse` (CC0 1.0) |
+| `move.mp3` | Weighted rosewood/stone piece settle | OpenAssets `sfx-hr9-tbl-chess-wooden-piece-place-01` (CC0 1.0) |
+| `select.mp3` | Warm wooden/stone piece tap | OpenAssets `sfx-hr9-tbl-chess-wooden-piece-place-01` (CC0 1.0) |
 | `inspect.mp3` | Enemy threat inspection chime | Kenney Interface Sounds `bong_001.wav` (CC0 1.0) |
+| `step_light.mp3` | Stone courtyard boot footstep | BigSoundBank `0606 — Step, Shoe on Stone Staircase` (CC0 1.0) |
+| `step_heavy.mp3` | Heavy armored/golem stomp + mail | BigSoundBank `0606` + `1022 — Fall of Stone` + `0360 — Medium Chain #1` (CC0 1.0) |
+| `step_hoof.mp3` | Double-beat Knight leap/hoof cadence | BigSoundBank `0606` pitched cadence (CC0 1.0) |
+| `voice_atk_m1.mp3`, `voice_atk_m2.mp3` | Male warrior attack grunts | OpenGameArt `male-gruntyelling-sounds` (`3grunt3.wav`, `3grunt4.wav`, CC0 1.0) |
+| `voice_hit_m1.mp3`, `voice_hit_m2.mp3` | Male warrior hurt/death groans | OpenGameArt `grunts-male-death-and-pain` (`death pain grunts.wav`, CC0 1.0) |
+| `voice_atk_f.mp3`, `voice_hit_f.mp3` | Female Queen attack grunt & defeat gasp | OpenGameArt `female-hurt-grunts-groans` by AuraVoice / Nocturnal_Vanguard (CC0 1.0) |
 | `check.mp3` | Cathedral church bell toll | OpenAssets `wave17-sfx-medieval-siege/sfx-siege-church-bell-toll` (CC0 1.0) |
 | `promote.mp3` | Orchestral ascension chime | OpenAssets `wave21-sfx-orchestral-braams-hits/sfx-orc-quest-complete-chime` (CC0 1.0) |
 | `victory.mp3` | Royal cathedral twin victory bells | OpenAssets `wave21-sfx-orchestral-braams-hits/sfx-orc-tubular-bell-victory` (CC0 1.0) |
-| `defeat.mp3` | Cathedral doom bell + abyssal braam | OpenAssets `wave21-sfx-orchestral-braams-hits/sfx-orc-tubular-bell-doom` + `wave9-sfx-horror-suspense/sfx-hr-stinger-braam-abyss` (CC0 1.0) |
+| `defeat.mp3` | Cathedral doom bell + abyssal braam | OpenAssets `sfx-orc-tubular-bell-doom` + `sfx-hr-stinger-braam-abyss` (CC0 1.0) |

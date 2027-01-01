@@ -28,6 +28,7 @@ export interface CharacterConfig {
   side: "white" | "black";
   name: string;
   modelUrl: string;
+  lodModelUrl?: string;
   targetHeight: number;
   weapon: WeaponAttachConfig;
   animUrls: Record<AnimName, string>;
@@ -61,11 +62,13 @@ export interface LoadedKing {
 }
 
 export interface RigPool {
-  preload: (
+  preloadBoard: (
     configs: CharacterConfig[],
     onProgress?: (loaded: number, total: number, label: string) => void,
   ) => Promise<void>;
-  spawn: (cfg: CharacterConfig, idlePhase?: number) => LoadedKing;
+  preloadHeroesInBackground: (configs: CharacterConfig[]) => void;
+  spawnStaticBoardPiece: (cfg: CharacterConfig) => THREE.Group;
+  spawnAnimated: (cfg: CharacterConfig, preferHero?: boolean, idlePhase?: number) => LoadedKing;
   dispose: () => void;
 }
 
@@ -761,10 +764,76 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
 }
 
 /**
- * Shared mobile asset pool for the 8×8 chess board.
- * Downloads each unique character (12), weapon (10), and animation (11) ONCE, then spawns
- * duplicate pieces (e.g., 8 Pawns/side) via SkeletonUtils.clone() so all duplicate pieces
- * share GPU BufferGeometries, Materials, and Textures (~33 MB total VRAM across 32 pieces).
+ * Bake a posed rigged character + gripped weapon into a plain non-skinned THREE.Group.
+ * Executed ONCE per unique piece type (~12 times total at startup) so all 32 resting
+ * board pieces render with ZERO SkinnedMesh shader overhead and ZERO AnimationMixer CPU cost.
+ */
+function bakeStaticIdleTemplate(rig: LoadedKing): THREE.Group {
+  rig.root.position.set(0, 0, 0);
+  rig.root.rotation.set(0, 0, 0);
+  rig.root.scale.set(1, 1, 1);
+  rig.play("idle", 0.5);
+  rig.update(0);
+  rig.root.updateMatrixWorld(true);
+
+  const staticGroup = new THREE.Group();
+  staticGroup.name = `static_${rig.name.replace(/\s+/g, "_")}`;
+
+  const v = new THREE.Vector3();
+  rig.model.traverse((obj) => {
+    const sm = obj as THREE.SkinnedMesh;
+    if (sm.isSkinnedMesh && sm.geometry) {
+      sm.skeleton.update();
+      const srcGeo = sm.geometry;
+      const posAttr = srcGeo.getAttribute("position");
+      if (!posAttr) return;
+
+      const bakedPos = new Float32Array(posAttr.count * 3);
+      for (let i = 0; i < posAttr.count; i++) {
+        v.fromBufferAttribute(posAttr, i);
+        sm.applyBoneTransform(i, v);
+        v.applyMatrix4(sm.matrixWorld);
+        bakedPos[i * 3] = v.x;
+        bakedPos[i * 3 + 1] = v.y;
+        bakedPos[i * 3 + 2] = v.z;
+      }
+
+      const bakedGeo = new THREE.BufferGeometry();
+      bakedGeo.setAttribute("position", new THREE.BufferAttribute(bakedPos, 3));
+      const colAttr = srcGeo.getAttribute("color");
+      if (colAttr) bakedGeo.setAttribute("color", colAttr);
+      const uvAttr = srcGeo.getAttribute("uv");
+      if (uvAttr) bakedGeo.setAttribute("uv", uvAttr);
+      if (srcGeo.index) bakedGeo.setIndex(srcGeo.index);
+      bakedGeo.computeVertexNormals();
+      bakedGeo.computeBoundingSphere();
+
+      const mesh = new THREE.Mesh(bakedGeo, sm.material);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      staticGroup.add(mesh);
+    }
+  });
+
+  // Clone the already-gripped weapon in rig.root local space
+  const weaponClone = rig.weaponGroup.clone(true);
+  weaponClone.traverse((o) => {
+    if ((o as THREE.Mesh).isMesh) {
+      o.castShadow = false;
+      o.receiveShadow = false;
+    }
+  });
+  staticGroup.add(weaponClone);
+
+  return staticGroup;
+}
+
+/**
+ * Dual-LOD mobile asset pool for the 8×8 chess board:
+ * 1) Startup loads ONLY the 12 tiny vertex-colored Board LODs (~960 KB total) + 10 weapons (~380 KB)
+ *    + 11 animations, then bakes 12 static combat-posed meshes so all 32 resting pieces render with
+ *    ZERO bone skinning and ~260k static tris total (14x lighter than raw skinned + shadow board).
+ * 2) Full PBR textured Hero rigs load silently in the background for crisp 2-piece Action-Cam duels.
  */
 export function createRigPool(): RigPool {
   const draco = new DRACOLoader();
@@ -775,15 +844,39 @@ export function createRigPool(): RigPool {
   const charCache = new Map<string, GLTF>();
   const weaponCache = new Map<string, GLTF>();
   const animCache = new Map<string, THREE.AnimationClip>();
+  const staticCache = new Map<string, THREE.Group>();
+  let heroPreloadStarted = false;
+
+  const spawnFromUrl = (cfg: CharacterConfig, charUrl: string, idlePhase: number): LoadedKing => {
+    const charGltf = charCache.get(charUrl);
+    const weaponGltf = weaponCache.get(cfg.weapon.url);
+    if (!charGltf) throw new Error(`Character not preloaded: ${charUrl}`);
+    if (!weaponGltf) throw new Error(`Weapon not preloaded: ${cfg.weapon.url}`);
+
+    const rawClips: Record<AnimName, THREE.AnimationClip> = {
+      idle: animCache.get(cfg.animUrls.idle)!,
+      move: animCache.get(cfg.animUrls.move)!,
+      attack: animCache.get(cfg.animUrls.attack)!,
+      defeat: animCache.get(cfg.animUrls.defeat)!,
+    };
+    if (!rawClips.idle || !rawClips.move || !rawClips.attack || !rawClips.defeat) {
+      throw new Error(`Animation clip not preloaded for ${cfg.name}`);
+    }
+
+    const clonedModel = SkeletonUtils.clone(charGltf.scene);
+    const clonedWeapon = weaponGltf.scene.clone(true);
+    return buildRigInstance(cfg, clonedModel, clonedWeapon, rawClips, idlePhase, true);
+  };
 
   return {
-    async preload(configs, onProgress) {
-      const charTasks = new Map<string, "white" | "black">();
+    async preloadBoard(configs, onProgress) {
+      const lodTasks = new Map<string, "white" | "black">();
       const weaponUrls = new Set<string>();
       const animUrls = new Set<string>();
 
       for (const c of configs) {
-        if (!charCache.has(c.modelUrl)) charTasks.set(c.modelUrl, c.side);
+        const boardUrl = c.lodModelUrl ?? c.modelUrl;
+        if (!charCache.has(boardUrl)) lodTasks.set(boardUrl, c.side);
         if (!weaponCache.has(c.weapon.url)) weaponUrls.add(c.weapon.url);
         for (const a of Object.values(c.animUrls)) {
           if (!animCache.has(a)) animUrls.add(a);
@@ -809,7 +902,7 @@ export function createRigPool(): RigPool {
           },
         });
       }
-      for (const [url, side] of charTasks.entries()) {
+      for (const [url, side] of lodTasks.entries()) {
         queue.push({
           label: "Summoning champions…",
           run: async () => {
@@ -822,7 +915,7 @@ export function createRigPool(): RigPool {
 
       let done = 0;
       const total = queue.length;
-      const concurrency = 4; // Friendly concurrency for Android Chrome Draco workers
+      const concurrency = 4;
       let cursor = 0;
 
       const worker = async () => {
@@ -835,29 +928,59 @@ export function createRigPool(): RigPool {
       };
 
       await Promise.all(Array.from({ length: Math.min(concurrency, total) }, worker));
+
+      // Bake all 12 static posed board templates once (~15ms total)
+      for (const c of configs) {
+        const cacheKey = `${c.side}_${c.name}_${c.baseOffsetY ?? 0.04}`;
+        if (!staticCache.has(cacheKey)) {
+          const boardUrl = c.lodModelUrl ?? c.modelUrl;
+          const tempRig = spawnFromUrl(c, boardUrl, 0.5);
+          staticCache.set(cacheKey, bakeStaticIdleTemplate(tempRig));
+        }
+      }
     },
 
-    spawn(cfg, idlePhase = 0.5) {
-      const charGltf = charCache.get(cfg.modelUrl);
-      const weaponGltf = weaponCache.get(cfg.weapon.url);
-      if (!charGltf) throw new Error(`Character not preloaded: ${cfg.modelUrl}`);
-      if (!weaponGltf) throw new Error(`Weapon not preloaded: ${cfg.weapon.url}`);
+    preloadHeroesInBackground(configs) {
+      if (heroPreloadStarted) return;
+      heroPreloadStarted = true;
 
-      const rawClips: Record<AnimName, THREE.AnimationClip> = {
-        idle: animCache.get(cfg.animUrls.idle)!,
-        move: animCache.get(cfg.animUrls.move)!,
-        attack: animCache.get(cfg.animUrls.attack)!,
-        defeat: animCache.get(cfg.animUrls.defeat)!,
+      const pending = configs.filter((c) => !charCache.has(c.modelUrl));
+      let idx = 0;
+      const loadNext = () => {
+        if (idx >= pending.length) return;
+        const c = pending[idx++];
+        loader
+          .loadAsync(c.modelUrl)
+          .then((g) => {
+            prepareCharacterMaterials(g.scene, c.side);
+            charCache.set(c.modelUrl, g);
+          })
+          .catch(() => {
+            // Non-fatal: Action-Cam gracefully falls back to LOD rig if Hero fetch fails
+          })
+          .finally(() => {
+            window.setTimeout(loadNext, 120);
+          });
       };
-      if (!rawClips.idle || !rawClips.move || !rawClips.attack || !rawClips.defeat) {
-        throw new Error(`Animation clip not preloaded for ${cfg.name}`);
+      window.setTimeout(loadNext, 800);
+    },
+
+    spawnStaticBoardPiece(cfg) {
+      const cacheKey = `${cfg.side}_${cfg.name}_${cfg.baseOffsetY ?? 0.04}`;
+      let template = staticCache.get(cacheKey);
+      if (!template) {
+        const boardUrl = cfg.lodModelUrl ?? cfg.modelUrl;
+        const tempRig = spawnFromUrl(cfg, boardUrl, 0.5);
+        template = bakeStaticIdleTemplate(tempRig);
+        staticCache.set(cacheKey, template);
       }
+      return template.clone(true);
+    },
 
-      // SkeletonUtils.clone clones the skeleton/bones while sharing BufferGeometry & Textures
-      const clonedModel = SkeletonUtils.clone(charGltf.scene);
-      const clonedWeapon = weaponGltf.scene.clone(true);
-
-      return buildRigInstance(cfg, clonedModel, clonedWeapon, rawClips, idlePhase, true);
+    spawnAnimated(cfg, preferHero = false, idlePhase = 0.5) {
+      const heroReady = preferHero && charCache.has(cfg.modelUrl);
+      const url = heroReady ? cfg.modelUrl : (cfg.lodModelUrl ?? cfg.modelUrl);
+      return spawnFromUrl(cfg, url, idlePhase);
     },
 
     dispose() {
@@ -865,6 +988,7 @@ export function createRigPool(): RigPool {
       charCache.clear();
       weaponCache.clear();
       animCache.clear();
+      staticCache.clear();
     },
   };
 }

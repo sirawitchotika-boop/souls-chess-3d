@@ -1,16 +1,19 @@
 /**
  * Single source of truth for Souls Chess 3D external assets and mobile gltf-transform budgets.
  * - OpenGame characters & animations are fetched + optimized into public/assets/opengame/ (gitignored).
- * - Mint.gg CC0 weapons are fetched + optimized into public/assets/weapons/ (public domain, ~380 KB total).
+ *   Each character produces TWO files:
+ *     1) <key>_lod.glb : ~4.5k–6.5k tri vertex-colored Board LOD (~90 KB) for silky 60 FPS with 32 pieces.
+ *     2) <key>.glb     : Full PBR textured seam-safe Hero rig (~550–800 KB) for 2-piece Action-Cam duels.
+ * - Mint.gg CC0 weapons are fetched + optimized into public/assets/weapons/ (public domain, ~350 KB total).
  */
 
 export const CHARACTER_ASSETS = [
-  // White — Ashen Order (Gold / Silver / Ivory)
+  // White — Ashen Order (Bright Gold / Ivory / Sunlit Ember)
   { key: "king_white",   side: "white", piece: "k", id: "roderic-montcada",        tier: "hero",  boardCount: 1 },
   { key: "queen_white",  side: "white", piece: "q", id: "lualhati-dizon",          tier: "hero",  boardCount: 1 },
-  { key: "rook_white",   side: "white", piece: "r", id: "hakan-cetin",             tier: "major", boardCount: 2 },
-  { key: "bishop_white", side: "white", piece: "b", id: "cedric-beaumont",         tier: "minor", boardCount: 2 },
-  { key: "knight_white", side: "white", piece: "n", id: "brann-moth",              tier: "minor", boardCount: 2 },
+  { key: "rook_white",   side: "white", piece: "r", id: "crystal-titan-topaz",     tier: "major", boardCount: 2 },
+  { key: "bishop_white", side: "white", piece: "b", id: "venn-vale-of-glasshouse", tier: "minor", boardCount: 2 },
+  { key: "knight_white", side: "white", piece: "n", id: "cernun-oakhollow",        tier: "minor", boardCount: 2 },
   { key: "pawn_white",   side: "white", piece: "p", id: "gwendolen-marlowe",       tier: "pawn",  boardCount: 8 },
 
   // Black — Abyssal Legion (Obsidian / Dark Iron / Blue-Steel)
@@ -18,7 +21,7 @@ export const CHARACTER_ASSETS = [
   { key: "queen_black",  side: "black", piece: "q", id: "veyra-dolmen",             tier: "hero",  boardCount: 1 },
   { key: "rook_black",   side: "black", piece: "r", id: "zoltan-szekely",           tier: "major", boardCount: 2 },
   { key: "bishop_black", side: "black", piece: "b", id: "calderon-baelik",          tier: "minor", boardCount: 2 },
-  { key: "knight_black", side: "black", piece: "n", id: "draven-cobaltmaw",         tier: "minor", boardCount: 2 },
+  { key: "knight_black", side: "black", piece: "n", id: "borak-stonehoof",          tier: "minor", boardCount: 2 },
   { key: "pawn_black",   side: "black", piece: "p", id: "nikodemos-georgiadis",     tier: "pawn",  boardCount: 8 },
 ];
 
@@ -50,23 +53,23 @@ export const WEAPON_ASSETS = [
 ];
 
 /**
- * Mobile optimization tiers tuned for Android Chrome (32 simultaneous pieces):
- * - Albedo uses higher resolution than normal/roughness maps to preserve armor paint & face detail
- *   while cutting GPU texture VRAM by ~98.6% vs raw 4K OpenGame textures (2.4 GB -> ~33 MB).
- * - Geometry uses seam-safe MeshoptSimplifier (no Permissive UV-seam collapse) so every piece
- *   drops ~70% triangles with ZERO UV tearing, then Draco-compresses for ~90% smaller downloads.
+ * Dual-LOD optimization tiers tuned for real Android Chrome performance:
+ * - Hero tier: seam-safe MeshoptSimplifier + WebP textures for close-up 2-piece Action-Cam duels.
+ * - Board LOD tier: bakes 4K albedo pixels into linear vertex colors (COLOR_0) then simplifies
+ *   to ~4.5k–6.5k triangles with ZERO UV-seam blotches and ZERO texture sampling overhead.
  */
 export const OPTIMIZATION_TIERS = {
-  hero:   { ratio: 0.25, error: 0.02, albedoSize: 512, mapSize: 256, webpQuality: 84, lockBorder: false },
-  major:  { ratio: 0.20, error: 0.03, albedoSize: 512, mapSize: 256, webpQuality: 80, lockBorder: false },
-  minor:  { ratio: 0.20, error: 0.03, albedoSize: 512, mapSize: 256, webpQuality: 80, lockBorder: false },
-  pawn:   { ratio: 0.15, error: 0.04, albedoSize: 384, mapSize: 256, webpQuality: 76, lockBorder: false },
-  weapon: { ratio: 0.25, error: 0.01, albedoSize: 256, mapSize: 256, webpQuality: 80, lockBorder: true },
+  hero:   { ratio: 0.25, error: 0.02, albedoSize: 512, mapSize: 256, webpQuality: 84, lockBorder: false, lodTris: 7000 },
+  major:  { ratio: 0.20, error: 0.03, albedoSize: 512, mapSize: 256, webpQuality: 80, lockBorder: false, lodTris: 6200 },
+  minor:  { ratio: 0.20, error: 0.03, albedoSize: 512, mapSize: 256, webpQuality: 80, lockBorder: false, lodTris: 6200 },
+  pawn:   { ratio: 0.15, error: 0.04, albedoSize: 384, mapSize: 256, webpQuality: 76, lockBorder: false, lodTris: 4200 },
+  weapon: { ratio: 0.16, error: 0.012, albedoSize: 256, mapSize: 256, webpQuality: 80, lockBorder: true, lodTris: 3000 },
 };
 
 /** Hard mobile budget guardrails enforced by scripts/optimize-assets.mjs */
 export const MOBILE_BUDGET_LIMITS = {
-  maxTotalAssetMB: 10.5,        // 12 chars + 10 weapons combined GLB download size (down from 92 MB raw)
-  maxUniqueCharTris: 780_000,   // Combined unique triangles across all 12 character models (down from 2.18M raw)
-  maxTextureVramMB: 40.0,       // Uncompressed RGBA8 + mipmaps VRAM across unique shared textures (down from 2.4 GB raw)
+  maxBoardLodPayloadMB: 2.2,    // 12 board LODs + 10 weapons combined initial startup payload
+  maxBoard32LodTris: 285_000,   // All 32 static pieces + 32 weapons simultaneously on board (down from 3.7M!)
+  maxTotalAssetMB: 11.5,        // All Hero + LOD + weapon GLBs combined
+  maxTextureVramMB: 40.0,       // Uncompressed RGBA8 + mipmaps VRAM across unique shared textures
 };

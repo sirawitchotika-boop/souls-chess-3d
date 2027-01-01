@@ -18,10 +18,6 @@ const RAW_DIR = path.join(ROOT, ".cache/assets-raw");
 const OUT_CHAR_DIR = path.join(ROOT, "public/assets/opengame");
 const OUT_WEP_DIR = path.join(ROOT, "public/assets/weapons");
 
-/**
- * Drop precomputed TANGENT attributes (Three.js computes tangent frames in the fragment shader)
- * so vertex buffers shrink by 16 bytes/vertex and welding merges redundant tangent-split vertices.
- */
 function stripTangents() {
   return (doc) => {
     for (const mesh of doc.getRoot().listMeshes()) {
@@ -32,9 +28,6 @@ function stripTangents() {
   };
 }
 
-/**
- * Verify that simplification never introduced stretched UV triangles across UV island seams.
- */
 function countStretchedUvTriangles(doc, maxSpan = 0.25) {
   let stretched = 0;
   for (const mesh of doc.getRoot().listMeshes()) {
@@ -75,7 +68,6 @@ function measureDocument(doc) {
   let vramBytes = 0;
   const textures = doc.getRoot().listTextures().map((t) => {
     const [w, h] = t.getSize() || [0, 0];
-    // Uncompressed RGBA8 + 33% mipmap chain on mobile WebGL
     vramBytes += w * h * 4 * 1.3333;
     return `${w}x${h}`;
   });
@@ -88,7 +80,163 @@ function measureDocument(doc) {
   };
 }
 
-async function optimizeGlb(io, inPath, outPath, tierCfg, isCharacter) {
+function srgbToLinear(v255) {
+  const s = v255 / 255;
+  return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+/**
+ * Bake the raw baseColorTexture pixels directly into linear RGB vertex colors (COLOR_0),
+ * drop UV textures, and run Permissive mesh simplification down to ~4k–7k triangles.
+ * Because vertex colors have no UV chart seams, Permissive simplification produces ZERO
+ * UV tearing/blotches while cutting board GPU load by >10x.
+ */
+async function buildBoardLodGlb(io, inPath, outPath, targetTris, side) {
+  const doc = await io.read(inPath);
+
+  // Decode baseColorTexture for each material once
+  const matPixels = new Map();
+  for (const mat of doc.getRoot().listMaterials()) {
+    const tex = mat.getBaseColorTexture();
+    if (tex && tex.getImage()) {
+      const { data, info } = await sharp(Buffer.from(tex.getImage()))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      matPixels.set(mat, { data, width: info.width, height: info.height, channels: info.channels });
+    }
+  }
+
+  // Slight contrast boost for White (Ashen Order) so bright ivory/gold pops on dark stone tiles
+  const colorBoost = side === "white" ? 1.24 : 0.96;
+
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const posAcc = prim.getAttribute("POSITION");
+      const uvAcc = prim.getAttribute("TEXCOORD_0");
+      const idxAcc = prim.getIndices();
+      if (!posAcc || !idxAcc) continue;
+
+      const vertCount = posAcc.getCount();
+      const mat = prim.getMaterial();
+      const pix = mat ? matPixels.get(mat) : null;
+      const baseFactor = mat ? mat.getBaseColorFactor() : [1, 1, 1, 1];
+
+      // Sample 4K albedo at every vertex into linear COLOR_0 (Uint8 normalized RGB)
+      const colors = new Uint8Array(vertCount * 3);
+      if (pix && uvAcc) {
+        const uvArr = uvAcc.getArray();
+        const { data, width, height, channels } = pix;
+        for (let i = 0; i < vertCount; i++) {
+          let u = uvArr[i * 2] % 1;
+          let v = uvArr[i * 2 + 1] % 1;
+          if (u < 0) u += 1;
+          if (v < 0) v += 1;
+          const px = Math.min(width - 1, Math.max(0, Math.round(u * (width - 1))));
+          const py = Math.min(height - 1, Math.max(0, Math.round(v * (height - 1))));
+          const off = (py * width + px) * channels;
+          const r = Math.min(1, srgbToLinear(data[off]) * baseFactor[0] * colorBoost);
+          const g = Math.min(1, srgbToLinear(data[off + 1]) * baseFactor[1] * colorBoost);
+          const b = Math.min(1, srgbToLinear(data[off + 2]) * baseFactor[2] * colorBoost);
+          colors[i * 3] = Math.round(r * 255);
+          colors[i * 3 + 1] = Math.round(g * 255);
+          colors[i * 3 + 2] = Math.round(b * 255);
+        }
+      } else {
+        colors.fill(side === "white" ? 215 : 95);
+      }
+
+      const colorAcc = doc.createAccessor()
+        .setType("VEC3")
+        .setArray(colors)
+        .setNormalized(true);
+      prim.setAttribute("COLOR_0", colorAcc);
+      prim.setAttribute("TEXCOORD_0", null);
+      prim.setAttribute("TANGENT", null);
+
+      // Run Permissive MeshoptSimplifier cleanly on vertex-colored mesh
+      const posArr = new Float32Array(posAcc.getArray());
+      const idxArr = new Uint32Array(idxAcc.getArray());
+      const [newIdx] = MeshoptSimplifier.simplify(
+        idxArr,
+        posArr,
+        3,
+        Math.max(400, Math.floor(targetTris)) * 3,
+        0.04,
+        ["Permissive"],
+      );
+
+      // Compact vertex buffers so unreferenced vertices are stripped
+      const remap = new Int32Array(vertCount).fill(-1);
+      let nextV = 0;
+      const compactedIdx = new Uint32Array(newIdx.length);
+      for (let i = 0; i < newIdx.length; i++) {
+        const oldV = newIdx[i];
+        let mapped = remap[oldV];
+        if (mapped === -1) {
+          mapped = nextV++;
+          remap[oldV] = mapped;
+        }
+        compactedIdx[i] = mapped;
+      }
+
+      for (const semantic of prim.listSemantics()) {
+        const acc = prim.getAttribute(semantic);
+        if (!acc) continue;
+        const elemSize = acc.getElementSize();
+        const oldArr = acc.getArray();
+        const Ctor = oldArr.constructor;
+        const newArr = new Ctor(nextV * elemSize);
+        for (let oldV = 0; oldV < vertCount; oldV++) {
+          const newV = remap[oldV];
+          if (newV === -1) continue;
+          const srcOff = oldV * elemSize;
+          const dstOff = newV * elemSize;
+          for (let k = 0; k < elemSize; k++) newArr[dstOff + k] = oldArr[srcOff + k];
+        }
+        acc.setArray(newArr);
+      }
+
+      idxAcc.setArray(nextV <= 65535 ? new Uint16Array(compactedIdx) : compactedIdx);
+    }
+  }
+
+  // Strip textures from LOD materials and tune crisp metallic/roughness PBR scalars
+  for (const mat of doc.getRoot().listMaterials()) {
+    mat.setBaseColorTexture(null);
+    mat.setNormalTexture(null);
+    mat.setMetallicRoughnessTexture(null);
+    mat.setOcclusionTexture(null);
+    mat.setEmissiveTexture(null);
+    mat.setBaseColorFactor([1, 1, 1, 1]);
+    mat.setMetallicFactor(side === "white" ? 0.28 : 0.34);
+    mat.setRoughnessFactor(side === "white" ? 0.56 : 0.52);
+  }
+
+  await doc.transform(
+    dedup(),
+    prune(),
+    draco({
+      quantizationBits: {
+        POSITION: 11,
+        NORMAL: 8,
+        COLOR: 8,
+        GENERIC: 8,
+      },
+    }),
+  );
+
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  await io.write(outPath, doc);
+  const optBytes = fs.statSync(outPath).size;
+  const optStats = measureDocument(doc);
+  if (!optStats.hasSkin) {
+    throw new Error(`Skinning lost on board LOD ${path.basename(outPath)}`);
+  }
+  return { optBytes, optStats };
+}
+
+async function optimizeHeroOrWeaponGlb(io, inPath, outPath, tierCfg, isCharacter) {
   const rawBytes = fs.statSync(inPath).size;
   const doc = await io.read(inPath);
   const rawStats = measureDocument(doc);
@@ -151,7 +299,7 @@ async function optimizeGlb(io, inPath, outPath, tierCfg, isCharacter) {
 
   const optStretched = countStretchedUvTriangles(doc);
   if (optStretched > rawStretched + 25) {
-    throw new Error(`UV seam corruption detected in ${path.basename(inPath)}: ${rawStretched} -> ${optStretched} stretched tris`);
+    throw new Error(`UV seam corruption detected in ${path.basename(inPath)}: ${rawStretched} -> ${optStretched}`);
   }
 
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -177,72 +325,70 @@ export async function runOptimize({ force = false, weaponsOnly = false } = {}) {
       "draco3d.encoder": await draco3d.createEncoderModule(),
     });
 
-  const report = {
-    generatedAt: new Date().toISOString(),
-    characters: [],
-    weapons: [],
-    totals: {
-      rawMB: 0,
-      optMB: 0,
-      reductionPct: 0,
-      uniqueCharTriangles: 0,
-      uniqueWeaponTriangles: 0,
-      textureVramMB: 0,
-    },
-  };
-
   let rawTotal = 0;
-  let optTotal = 0;
-  let uniqueCharTris = 0;
-  let uniqueWepTris = 0;
+  let heroOptTotal = 0;
+  let lodOptTotal = 0;
+  let weaponOptTotal = 0;
+  let board32LodTris = 0;
   let totalVramMB = 0;
 
+  const report = { generatedAt: new Date().toISOString(), characters: [], weapons: [], totals: {} };
+
   if (!weaponsOnly) {
-    console.log("\n=== Optimizing 12 OpenGame Characters (Seam-Safe WebP + Draco) ===");
+    console.log("\n=== Optimizing 12 Characters (Dual-LOD: Action-Cam Hero + Fast Board LOD) ===");
     for (const ch of CHARACTER_ASSETS) {
       const inPath = path.join(RAW_DIR, "characters", `${ch.key}.glb`);
-      const outPath = path.join(OUT_CHAR_DIR, `${ch.key}.glb`);
+      const heroPath = path.join(OUT_CHAR_DIR, `${ch.key}.glb`);
+      const lodPath = path.join(OUT_CHAR_DIR, `${ch.key}_lod.glb`);
       if (!fs.existsSync(inPath)) {
         throw new Error(`Missing raw character ${inPath}. Run npm run fetch-assets first.`);
       }
       const tierCfg = OPTIMIZATION_TIERS[ch.tier];
-      let res;
-      if (!force && fs.existsSync(outPath) && fs.statSync(outPath).mtimeMs >= fs.statSync(inPath).mtimeMs) {
-        const doc = await io.read(outPath);
-        res = {
-          rawBytes: fs.statSync(inPath).size,
-          optBytes: fs.statSync(outPath).size,
-          rawStats: null,
-          optStats: measureDocument(doc),
-        };
-        console.log(`[skip] ${ch.key.padEnd(13)} | ${(res.optBytes / 1024).toFixed(0).padStart(4)} KB | ${String(res.optStats.triangles).padStart(5)} tris`);
+      const rawBytes = fs.statSync(inPath).size;
+      rawTotal += rawBytes;
+
+      let heroRes;
+      if (!force && fs.existsSync(heroPath) && fs.statSync(heroPath).mtimeMs >= fs.statSync(inPath).mtimeMs) {
+        const d = await io.read(heroPath);
+        heroRes = { rawBytes, optBytes: fs.statSync(heroPath).size, optStats: measureDocument(d) };
       } else {
-        res = await optimizeGlb(io, inPath, outPath, tierCfg, true);
-        const pct = ((1 - res.optBytes / res.rawBytes) * 100).toFixed(1);
-        console.log(
-          `[opt]  ${ch.key.padEnd(13)} | ${(res.rawBytes / 1024 / 1024).toFixed(2)} MB -> ${(res.optBytes / 1024).toFixed(0).padStart(4)} KB (-${pct}%) | ` +
-          `${String(res.rawStats.triangles).padStart(6)} -> ${String(res.optStats.triangles).padStart(5)} tris | VRAM ${res.optStats.vramMB.toFixed(1)} MB`,
-        );
+        heroRes = await optimizeHeroOrWeaponGlb(io, inPath, heroPath, tierCfg, true);
       }
-      rawTotal += res.rawBytes;
-      optTotal += res.optBytes;
-      uniqueCharTris += res.optStats.triangles;
-      totalVramMB += res.optStats.vramMB;
+
+      let lodRes;
+      if (!force && fs.existsSync(lodPath) && fs.statSync(lodPath).mtimeMs >= fs.statSync(inPath).mtimeMs) {
+        const d = await io.read(lodPath);
+        lodRes = { optBytes: fs.statSync(lodPath).size, optStats: measureDocument(d) };
+      } else {
+        lodRes = await buildBoardLodGlb(io, inPath, lodPath, tierCfg.lodTris, ch.side);
+      }
+
+      heroOptTotal += heroRes.optBytes;
+      lodOptTotal += lodRes.optBytes;
+      board32LodTris += lodRes.optStats.triangles * ch.boardCount;
+      totalVramMB += heroRes.optStats.vramMB;
+
+      console.log(
+        `[opt]  ${ch.key.padEnd(13)} | raw ${(rawBytes / 1024 / 1024).toFixed(2)}M -> ` +
+        `Hero ${(heroRes.optBytes / 1024).toFixed(0).padStart(3)}K (${String(heroRes.optStats.triangles).padStart(5)}t) | ` +
+        `LOD ${(lodRes.optBytes / 1024).toFixed(0).padStart(3)}K (${String(lodRes.optStats.triangles).padStart(4)}t)`,
+      );
+
       report.characters.push({
         key: ch.key,
         id: ch.id,
         tier: ch.tier,
         boardCount: ch.boardCount,
-        rawKB: Math.round(res.rawBytes / 1024),
-        optKB: Math.round(res.optBytes / 1024),
-        triangles: res.optStats.triangles,
-        textures: res.optStats.textures,
-        vramMB: Number(res.optStats.vramMB.toFixed(2)),
+        heroKB: Math.round(heroRes.optBytes / 1024),
+        heroTris: heroRes.optStats.triangles,
+        lodKB: Math.round(lodRes.optBytes / 1024),
+        lodTris: lodRes.optStats.triangles,
+        vramMB: Number(heroRes.optStats.vramMB.toFixed(2)),
       });
     }
   }
 
-  console.log("\n=== Optimizing 10 CC0 Weapons (Seam-Safe WebP + Draco) ===");
+  console.log("\n=== Optimizing 10 CC0 Weapons ===");
   for (const w of WEAPON_ASSETS) {
     const inPath = path.join(RAW_DIR, "weapons", `${w.key}.glb`);
     const outPath = path.join(OUT_WEP_DIR, `${w.key}.glb`);
@@ -250,46 +396,42 @@ export async function runOptimize({ force = false, weaponsOnly = false } = {}) {
       throw new Error(`Missing raw weapon ${inPath}. Run npm run fetch-assets first.`);
     }
     const tierCfg = OPTIMIZATION_TIERS.weapon;
+    const rawBytes = fs.statSync(inPath).size;
+    rawTotal += rawBytes;
+
     let res;
     if (!force && fs.existsSync(outPath) && fs.statSync(outPath).mtimeMs >= fs.statSync(inPath).mtimeMs) {
-      const doc = await io.read(outPath);
-      res = {
-        rawBytes: fs.statSync(inPath).size,
-        optBytes: fs.statSync(outPath).size,
-        rawStats: null,
-        optStats: measureDocument(doc),
-      };
-      console.log(`[skip] ${w.key.padEnd(13)} | ${(res.optBytes / 1024).toFixed(0).padStart(4)} KB | ${String(res.optStats.triangles).padStart(5)} tris`);
+      const d = await io.read(outPath);
+      res = { rawBytes, optBytes: fs.statSync(outPath).size, optStats: measureDocument(d) };
     } else {
-      res = await optimizeGlb(io, inPath, outPath, tierCfg, false);
-      const pct = ((1 - res.optBytes / res.rawBytes) * 100).toFixed(1);
-      console.log(
-        `[opt]  ${w.key.padEnd(13)} | ${(res.rawBytes / 1024).toFixed(0).padStart(4)} KB -> ${(res.optBytes / 1024).toFixed(0).padStart(3)} KB (-${pct}%) | ` +
-        `${String(res.rawStats.triangles).padStart(5)} -> ${String(res.optStats.triangles).padStart(4)} tris | VRAM ${res.optStats.vramMB.toFixed(1)} MB`,
-      );
+      res = await optimizeHeroOrWeaponGlb(io, inPath, outPath, tierCfg, false);
     }
-    rawTotal += res.rawBytes;
-    optTotal += res.optBytes;
-    uniqueWepTris += res.optStats.triangles;
+
+    weaponOptTotal += res.optBytes;
+    board32LodTris += res.optStats.triangles * w.boardCount;
     totalVramMB += res.optStats.vramMB;
+
+    console.log(
+      `[opt]  ${w.key.padEnd(13)} | ${(rawBytes / 1024).toFixed(0).padStart(4)}K -> ${(res.optBytes / 1024).toFixed(0).padStart(2)}K | ${String(res.optStats.triangles).padStart(4)} tris`,
+    );
+
     report.weapons.push({
       key: w.key,
-      slug: w.slug,
-      boardCount: w.boardCount,
-      rawKB: Math.round(res.rawBytes / 1024),
       optKB: Math.round(res.optBytes / 1024),
       triangles: res.optStats.triangles,
-      textures: res.optStats.textures,
-      vramMB: Number(res.optStats.vramMB.toFixed(2)),
+      boardCount: w.boardCount,
     });
   }
 
+  const boardStartupMB = Number(((lodOptTotal + weaponOptTotal) / 1024 / 1024).toFixed(2));
+  const totalOptMB = Number(((heroOptTotal + lodOptTotal + weaponOptTotal) / 1024 / 1024).toFixed(2));
+  const rawMB = Number((rawTotal / 1024 / 1024).toFixed(2));
+
   report.totals = {
-    rawMB: Number((rawTotal / 1024 / 1024).toFixed(2)),
-    optMB: Number((optTotal / 1024 / 1024).toFixed(2)),
-    reductionPct: rawTotal > 0 ? Number(((1 - optTotal / rawTotal) * 100).toFixed(1)) : 0,
-    uniqueCharTriangles: uniqueCharTris,
-    uniqueWeaponTriangles: uniqueWepTris,
+    rawMB,
+    boardStartupMB,
+    totalOptMB,
+    board32LodTris,
     textureVramMB: Number(totalVramMB.toFixed(2)),
   };
 
@@ -298,21 +440,24 @@ export async function runOptimize({ force = false, weaponsOnly = false } = {}) {
     fs.writeFileSync(path.join(OUT_CHAR_DIR, "asset-budget.json"), JSON.stringify(report, null, 2));
   }
 
-  console.log("\n=== Mobile Asset Budget Summary ===");
-  console.log(`Download payload : ${report.totals.rawMB} MB -> ${report.totals.optMB} MB (-${report.totals.reductionPct}%) [limit <= ${MOBILE_BUDGET_LIMITS.maxTotalAssetMB} MB]`);
-  console.log(`Unique char tris : ${report.totals.uniqueCharTriangles.toLocaleString()} tris (12 shared rigs) [limit <= ${MOBILE_BUDGET_LIMITS.maxUniqueCharTris.toLocaleString()}]`);
-  console.log(`Unique wep tris  : ${report.totals.uniqueWeaponTriangles.toLocaleString()} tris (10 shared weapons)`);
-  console.log(`GPU texture VRAM : ${report.totals.textureVramMB} MB (down from ~2,400 MB raw) [limit <= ${MOBILE_BUDGET_LIMITS.maxTextureVramMB} MB]`);
+  console.log("\n=== Mobile Dual-LOD Budget Summary ===");
+  console.log(`Initial Board Startup (12 LODs + 10 weapons): ${boardStartupMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxBoardLodPayloadMB} MB]`);
+  console.log(`32-Piece Board Static Triangles             : ${board32LodTris.toLocaleString()} tris [limit <= ${MOBILE_BUDGET_LIMITS.maxBoard32LodTris.toLocaleString()}]`);
+  console.log(`Combined Assets (Hero + LOD + Weapons)      : ${rawMB} MB -> ${totalOptMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxTotalAssetMB} MB]`);
+  console.log(`Hero Texture VRAM (Action-Cam)              : ${report.totals.textureVramMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxTextureVramMB} MB]`);
 
   const failures = [];
-  if (report.totals.optMB > MOBILE_BUDGET_LIMITS.maxTotalAssetMB) {
-    failures.push(`Total optimized payload ${report.totals.optMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxTotalAssetMB} MB`);
+  if (boardStartupMB > MOBILE_BUDGET_LIMITS.maxBoardLodPayloadMB) {
+    failures.push(`Board startup payload ${boardStartupMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxBoardLodPayloadMB} MB`);
   }
-  if (report.totals.uniqueCharTriangles > MOBILE_BUDGET_LIMITS.maxUniqueCharTris) {
-    failures.push(`Unique character triangles ${report.totals.uniqueCharTriangles} exceeds ${MOBILE_BUDGET_LIMITS.maxUniqueCharTris}`);
+  if (board32LodTris > MOBILE_BUDGET_LIMITS.maxBoard32LodTris) {
+    failures.push(`32-piece board triangles ${board32LodTris} exceeds ${MOBILE_BUDGET_LIMITS.maxBoard32LodTris}`);
+  }
+  if (totalOptMB > MOBILE_BUDGET_LIMITS.maxTotalAssetMB) {
+    failures.push(`Combined assets ${totalOptMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxTotalAssetMB} MB`);
   }
   if (report.totals.textureVramMB > MOBILE_BUDGET_LIMITS.maxTextureVramMB) {
-    failures.push(`GPU texture VRAM ${report.totals.textureVramMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxTextureVramMB} MB`);
+    failures.push(`VRAM ${report.totals.textureVramMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxTextureVramMB} MB`);
   }
   if (failures.length > 0) {
     throw new Error(`Mobile asset budget exceeded:\n- ${failures.join("\n- ")}`);

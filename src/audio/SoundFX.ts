@@ -1,13 +1,19 @@
 /**
  * Mobile-tuned Dark Souls Web Audio engine + Android haptic feedback.
  * - Real CC0 studio Foley footsteps (light / heavy / hoof), warm chess settle, meaty melee cleaves,
- *   and real human male/female warrior voice barks (attack grunts + defeat groans)
+ *   dark-gothic Souls stingers (Bonfire Lit promote, solemn cathedral victory, hollow metallic defeat,
+ *   muffled iron bell + string scrape check), and 5-archetype warrior voices:
+ *   1. Noble Humans/Knights (human)
+ *   2. Queens/Valkyries (valkyrie crisp, valkyrie_abyss darker reverb)
+ *   3. Beast Knights (beast — stag/minotaur snort, bellow & monster fall)
+ *   4. Magma Golem (golem — tectonic stone roar + lava crackle, boulder crumble; zero human voice)
+ *   5. Abyssal Demons/Hollows (abyssal — demonic growl / hollow hiss + echoing death wail)
  * - Live-adjustable Audio Settings persisted to localStorage (Music, SFX & Voices, Cathedral Wind, Haptics, Mute)
  * - Warm mobile mastering curve (no harsh 1.5-2kHz tin-can boost) + Android Chrome gesture unlock
  * - Auto-suspends cleanly when browser tab is backgrounded
  */
 
-import type { StepWeight, VoiceGender } from "../scene/PieceRoster";
+import type { StepWeight, VoiceArchetype } from "../scene/PieceRoster";
 
 const SETTINGS_KEY = "souls_chess_audio_v2";
 const LEGACY_MUTE_KEY = "souls_chess_muted";
@@ -28,6 +34,17 @@ type CueKey =
   | "voice_hit_m2"
   | "voice_atk_f"
   | "voice_hit_f"
+  | "voice_atk_f_abyss"
+  | "voice_hit_f_abyss"
+  | "voice_atk_beast1"
+  | "voice_atk_beast2"
+  | "voice_hit_beast"
+  | "voice_atk_golem"
+  | "voice_hit_golem"
+  | "voice_atk_abyss1"
+  | "voice_atk_abyss2"
+  | "voice_hit_abyss1"
+  | "voice_hit_abyss2"
   | "check"
   | "promote"
   | "victory"
@@ -51,6 +68,17 @@ const SFX_KEYS: CueKey[] = [
   "voice_hit_m2",
   "voice_atk_f",
   "voice_hit_f",
+  "voice_atk_f_abyss",
+  "voice_hit_f_abyss",
+  "voice_atk_beast1",
+  "voice_atk_beast2",
+  "voice_hit_beast",
+  "voice_atk_golem",
+  "voice_hit_golem",
+  "voice_atk_abyss1",
+  "voice_atk_abyss2",
+  "voice_hit_abyss1",
+  "voice_hit_abyss2",
   "check",
   "promote",
   "victory",
@@ -75,6 +103,17 @@ const AUDIO_URLS: Record<CueKey, string> = {
   voice_hit_m2: "./assets/audio/voice_hit_m2.mp3",
   voice_atk_f: "./assets/audio/voice_atk_f.mp3",
   voice_hit_f: "./assets/audio/voice_hit_f.mp3",
+  voice_atk_f_abyss: "./assets/audio/voice_atk_f_abyss.mp3",
+  voice_hit_f_abyss: "./assets/audio/voice_hit_f_abyss.mp3",
+  voice_atk_beast1: "./assets/audio/voice_atk_beast1.mp3",
+  voice_atk_beast2: "./assets/audio/voice_atk_beast2.mp3",
+  voice_hit_beast: "./assets/audio/voice_hit_beast.mp3",
+  voice_atk_golem: "./assets/audio/voice_atk_golem.mp3",
+  voice_hit_golem: "./assets/audio/voice_hit_golem.mp3",
+  voice_atk_abyss1: "./assets/audio/voice_atk_abyss1.mp3",
+  voice_atk_abyss2: "./assets/audio/voice_atk_abyss2.mp3",
+  voice_hit_abyss1: "./assets/audio/voice_hit_abyss1.mp3",
+  voice_hit_abyss2: "./assets/audio/voice_hit_abyss2.mp3",
   check: "./assets/audio/check.mp3",
   promote: "./assets/audio/promote.mp3",
   victory: "./assets/audio/victory.mp3",
@@ -114,8 +153,8 @@ export interface SoundController {
   playFootstep: (weight?: StepWeight) => void;
   playMove: (heavy?: boolean) => void;
   playSwing: () => void;
-  playAttackVoice: (gender: VoiceGender) => void;
-  playDefeatVoice: (gender: VoiceGender) => void;
+  playAttackVoice: (archetype: VoiceArchetype) => void;
+  playDefeatVoice: (archetype: VoiceArchetype) => void;
   playCaptureImpact: (heavy?: boolean) => void;
   playPreviewClash: () => void;
   playCheck: () => void;
@@ -167,6 +206,13 @@ export function createSoundFX(): SoundController {
   let ambienceSource: AudioBufferSourceNode | null = null;
   let duelActive = false;
   let settings: AudioSettings = loadSettings();
+  const PREVIEW_MATCHUPS: Array<[VoiceArchetype, VoiceArchetype]> = [
+    ["human", "abyssal"],
+    ["golem", "abyssal"],
+    ["beast", "valkyrie_abyss"],
+    ["valkyrie", "beast"],
+  ];
+  let previewIdx = 0;
 
   const rawBytes = new Map<CueKey, ArrayBuffer>();
   const buffers = new Map<CueKey, AudioBuffer>();
@@ -577,21 +623,61 @@ export function createSoundFX(): SoundController {
       }
     },
 
-    playAttackVoice(gender: VoiceGender) {
-      if (gender === "f") {
-        playBuffer("voice_atk_f", 0.88, 0.96, 1.05);
-      } else {
-        const key: CueKey = Math.random() < 0.5 ? "voice_atk_m1" : "voice_atk_m2";
-        playBuffer(key, 0.90, 0.92, 1.05);
+    playAttackVoice(archetype: VoiceArchetype) {
+      switch (archetype) {
+        case "valkyrie":
+          playBuffer("voice_atk_f", 0.88, 0.96, 1.05);
+          break;
+        case "valkyrie_abyss":
+          playBuffer("voice_atk_f_abyss", 0.92, 0.96, 1.03);
+          break;
+        case "beast": {
+          const key: CueKey = Math.random() < 0.5 ? "voice_atk_beast1" : "voice_atk_beast2";
+          playBuffer(key, 0.94, 0.93, 1.04);
+          break;
+        }
+        case "golem":
+          playBuffer("voice_atk_golem", 0.96, 0.94, 1.04);
+          break;
+        case "abyssal": {
+          const key: CueKey = Math.random() < 0.5 ? "voice_atk_abyss1" : "voice_atk_abyss2";
+          playBuffer(key, 0.94, 0.93, 1.05);
+          break;
+        }
+        case "human":
+        default: {
+          const key: CueKey = Math.random() < 0.5 ? "voice_atk_m1" : "voice_atk_m2";
+          playBuffer(key, 0.90, 0.92, 1.05);
+          break;
+        }
       }
     },
 
-    playDefeatVoice(gender: VoiceGender) {
-      if (gender === "f") {
-        playBuffer("voice_hit_f", 0.92, 0.96, 1.04, 0.04);
-      } else {
-        const key: CueKey = Math.random() < 0.5 ? "voice_hit_m1" : "voice_hit_m2";
-        playBuffer(key, 0.94, 0.92, 1.04, 0.04);
+    playDefeatVoice(archetype: VoiceArchetype) {
+      switch (archetype) {
+        case "valkyrie":
+          playBuffer("voice_hit_f", 0.92, 0.96, 1.04, 0.04);
+          break;
+        case "valkyrie_abyss":
+          playBuffer("voice_hit_f_abyss", 0.95, 0.96, 1.03, 0.04);
+          break;
+        case "beast":
+          playBuffer("voice_hit_beast", 0.96, 0.93, 1.04, 0.04);
+          break;
+        case "golem":
+          playBuffer("voice_hit_golem", 0.98, 0.94, 1.04, 0.04);
+          break;
+        case "abyssal": {
+          const key: CueKey = Math.random() < 0.5 ? "voice_hit_abyss1" : "voice_hit_abyss2";
+          playBuffer(key, 0.96, 0.93, 1.04, 0.04);
+          break;
+        }
+        case "human":
+        default: {
+          const key: CueKey = Math.random() < 0.5 ? "voice_hit_m1" : "voice_hit_m2";
+          playBuffer(key, 0.94, 0.92, 1.04, 0.04);
+          break;
+        }
       }
     },
 
@@ -608,11 +694,13 @@ export function createSoundFX(): SoundController {
 
     playPreviewClash() {
       this.unlock();
+      const [atkArch, defArch] = PREVIEW_MATCHUPS[previewIdx % PREVIEW_MATCHUPS.length];
+      previewIdx++;
       this.playSwing();
-      this.playAttackVoice("m");
+      this.playAttackVoice(atkArch);
       window.setTimeout(() => {
         this.playCaptureImpact(true);
-        this.playDefeatVoice("m");
+        this.playDefeatVoice(defArch);
       }, 210);
     },
 

@@ -2,11 +2,29 @@ import type { CharacterConfig } from "./CharacterRig";
 
 export type PieceType = "k" | "q" | "r" | "b" | "n" | "p";
 export type PieceSide = "white" | "black";
-export type VoiceGender = "m" | "f";
+export type VoiceArchetype =
+  | "human"
+  | "valkyrie"
+  | "valkyrie_abyss"
+  | "beast"
+  | "golem"
+  | "abyssal";
 export type StepWeight = "light" | "heavy" | "hoof";
 
-export function getPieceVoiceGender(piece: PieceType): VoiceGender {
-  return piece === "q" ? "f" : "m";
+/**
+ * 5-archetype warrior voice routing (no copy-pasted human grunts across species):
+ * 1. Noble Humans/Knights: Roderic, Venn, White Pawns -> "human"
+ * 2. Queens/Valkyries: Lualhati (crisp -> "valkyrie"), Veyra (darker abyssal reverb -> "valkyrie_abyss")
+ * 3. Beast Knights: Cernun Stag, Borak Minotaur -> "beast"
+ * 4. Magma Golem: Citrinus White Rook -> "golem" (tectonic stone roar + lava crackle / boulder crumble)
+ * 5. Abyssal Demons/Hollows: Istra, Zoltan, Calderon, Black Pawns -> "abyssal"
+ */
+export function getPieceVoiceArchetype(side: PieceSide, piece: PieceType): VoiceArchetype {
+  if (piece === "q") return side === "white" ? "valkyrie" : "valkyrie_abyss";
+  if (piece === "n") return "beast";
+  if (side === "white" && piece === "r") return "golem";
+  if (side === "white") return "human";
+  return "abyssal";
 }
 
 export function getPieceStepWeight(piece: PieceType): StepWeight {

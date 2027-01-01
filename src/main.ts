@@ -4,8 +4,10 @@ import { Chess, type Move, type PieceSymbol, type Square } from "chess.js";
 import { createBoardStage, getBaseTopY, squareToWorld, TILE_SIZE } from "./scene/BoardStage";
 import { createRigPool, type LoadedKing } from "./scene/CharacterRig";
 import { createCombatVFX } from "./scene/CombatVFX";
+import { createBoardBurstVFX } from "./scene/BoardBurstVFX";
 import { PIECE_ROSTER, type PieceSide, type PieceSpec, type PieceType } from "./scene/PieceRoster";
 import { chooseAIMove, type AIDifficulty } from "./game/ChessAI";
+import { createSoundFX } from "./audio/SoundFX";
 
 type CamPreset = "board" | "hero" | "top";
 
@@ -22,7 +24,7 @@ interface BoardPiece {
 
 interface ActiveAnim {
   update: (dt: number, elapsedSec: number) => boolean;
-  skip: () => void;
+  skip: (silent?: boolean) => void;
 }
 
 const PIECE_VALUES: Record<PieceType, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -73,6 +75,7 @@ const btnActionCam = document.getElementById("btnActionCam") as HTMLButtonElemen
 const actionCamTxt = document.getElementById("actionCamTxt")!;
 const btnUndo = document.getElementById("btnUndo") as HTMLButtonElement;
 const btnNewGame = document.getElementById("btnNewGame") as HTMLButtonElement;
+const btnSound = document.getElementById("btnSound") as HTMLButtonElement;
 
 const promoDialog = document.getElementById("promoDialog") as HTMLDialogElement;
 const newGameDialog = document.getElementById("newGameDialog") as HTMLDialogElement;
@@ -219,22 +222,32 @@ async function boot() {
   const controls = new OrbitControls(camera, canvas);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
-  controls.enablePan = false;
-  controls.minDistance = 8.0;
+  controls.enablePan = true;
+  controls.screenSpacePanning = false;
+  controls.panSpeed = 0.95;
+  controls.minDistance = 5.5;
   controls.maxDistance = 52.0;
   controls.maxPolarAngle = Math.PI * 0.455;
   controls.minPolarAngle = 0.14;
+  controls.touches = {
+    ONE: THREE.TOUCH.ROTATE,
+    TWO: THREE.TOUCH.DOLLY_PAN,
+  };
 
   // Shared hit collider geometry for intuitive tapping on narrow touchscreens
   const hitGeo = new THREE.CylinderGeometry(0.46, 0.52, 1.60, 8);
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
 
-  // Combat VFX pools (activated only during capture duels)
+  // Procedural Souls audio + mobile haptics
+  const sound = createSoundFX();
+
+  // Combat VFX pools (activated only during capture duels) & event-driven defeat/promotion bursts
   const vfxWhite = createCombatVFX("white");
   const vfxBlack = createCombatVFX("black");
   vfxWhite.group.visible = false;
   vfxBlack.group.visible = false;
-  scene.add(vfxWhite.group, vfxBlack.group);
+  const burstVfx = createBoardBurstVFX();
+  scene.add(vfxWhite.group, vfxBlack.group, burstVfx.group);
 
   // Dual-LOD Asset Pool: startup loads ONLY tiny Board LODs (~1.3 MB) + animations and bakes 12 static meshes!
   const pool = createRigPool();
@@ -672,7 +685,7 @@ async function boot() {
     selectedSquare = null;
     inspectedEnemySquare = null;
 
-    const finishMoveCommon = () => {
+    const finishMoveCommon = (silent = false) => {
       stopDuelVisuals();
       clearAnimatedRigs();
       if (defender) removeBoardPiece(defender);
@@ -695,6 +708,22 @@ async function boot() {
         castleRook.bp.root.position.set(castleRook.endPos.x, 0, castleRook.endPos.z);
         castleRook.bp.root.rotation.y = defaultFacing(castleRook.bp.side);
         castleRook.bp.root.visible = true;
+      }
+
+      if (!silent) {
+        if (move.promotion) {
+          sound.playPromote();
+          burstVfx.triggerPromoteBurst(endPos.x, endPos.z, finalPiece.side);
+        } else if (!defender) {
+          sound.playMove();
+        }
+
+        if (chess.isGameOver()) {
+          const whiteWon = chess.isCheckmate() && chess.turn() === "b";
+          sound.playGameOver(whiteWon);
+        } else if (chess.inCheck()) {
+          sound.playCheck();
+        }
       }
 
       activeAnim = null;
@@ -749,13 +778,13 @@ async function boot() {
           }
 
           if (p >= 1) {
-            finishMoveCommon();
+            finishMoveCommon(false);
             return true;
           }
           return false;
         },
-        skip() {
-          finishMoveCommon();
+        skip(silent = false) {
+          finishMoveCommon(silent);
         },
       };
       updateHud();
@@ -815,11 +844,16 @@ async function boot() {
 
     const vfx = attacker.side === "white" ? vfxWhite : vfxBlack;
 
-    const finalizeDuel = () => {
+    const finalizeDuel = (silent = false) => {
+      if (!silent && !defenderHit) {
+        defenderHit = true;
+        sound.playCaptureImpact();
+        burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
+      }
       if (actionCamEnabled) {
         camLerpTarget = { pos: savedCamPos, target: savedCamTarget };
       }
-      finishMoveCommon();
+      finishMoveCommon(silent);
     };
 
     activeAnim = {
@@ -876,6 +910,8 @@ async function boot() {
           if (!defenderHit && (clipT >= atkRig.attackImpactTime || phaseT >= 0.55)) {
             defenderHit = true;
             defRig.play("defeat");
+            sound.playCaptureImpact();
+            burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
           }
 
           if (defenderHit) {
@@ -919,13 +955,13 @@ async function boot() {
         }
 
         if (p >= 1) {
-          finalizeDuel();
+          finalizeDuel(false);
           return true;
         }
         return false;
       },
-      skip() {
-        finalizeDuel();
+      skip(silent = false) {
+        finalizeDuel(silent);
       },
     };
     updateHud();
@@ -994,6 +1030,7 @@ async function boot() {
     if (piece && piece.color === "w" && chess.turn() === "w") {
       selectedSquare = sq;
       inspectedEnemySquare = null;
+      sound.playSelect();
       updateHud();
       return;
     }
@@ -1002,6 +1039,7 @@ async function boot() {
     if (piece && piece.color === "b") {
       selectedSquare = null;
       inspectedEnemySquare = inspectedEnemySquare === sq ? null : sq;
+      if (inspectedEnemySquare) sound.playInspect();
       updateHud();
       return;
     }
@@ -1012,7 +1050,7 @@ async function boot() {
     updateHud();
   };
 
-  // Raycasting tap detection with drag/orbit disambiguation for Android touchscreens
+  // Raycasting tap detection with drag/orbit/two-finger-pan disambiguation for Android touchscreens
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
   let downX = 0;
@@ -1021,7 +1059,12 @@ async function boot() {
   let pointerMoved = false;
 
   canvas.addEventListener("pointerdown", (e) => {
-    if (!e.isPrimary) return;
+    sound.unlock();
+    if (!e.isPrimary) {
+      // Multi-touch (pinch-zoom or two-finger board pan) must never trigger a stray square tap on lift
+      pointerMoved = true;
+      return;
+    }
     downX = e.clientX;
     downY = e.clientY;
     downTime = performance.now();
@@ -1088,7 +1131,7 @@ async function boot() {
     }
     aiThinking = false;
     if (activeAnim) {
-      activeAnim.skip();
+      activeAnim.skip(true);
       activeAnim = null;
     }
     stopDuelVisuals();
@@ -1097,6 +1140,7 @@ async function boot() {
     inspectedEnemySquare = null;
     lastMove = null;
     gameOverDismissed = false;
+    userHasOrbited = false;
     syncAllPiecesFromChess();
     applyCameraPreset(camPreset, false);
     updateHud();
@@ -1185,8 +1229,22 @@ async function boot() {
     });
   });
 
+  const syncSoundButton = () => {
+    const enabled = !sound.isMuted();
+    btnSound.setAttribute("aria-pressed", String(enabled));
+    btnSound.setAttribute("aria-label", enabled ? "Mute sound and haptics" : "Enable sound and haptics");
+  };
+  syncSoundButton();
+
+  btnSound.addEventListener("click", () => {
+    const muted = sound.toggleMute();
+    syncSoundButton();
+    showToast(muted ? "Sound & haptics muted" : "Sound & haptics on");
+  });
+
   document.querySelectorAll<HTMLButtonElement>("[data-cam]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      userHasOrbited = false;
       applyCameraPreset(btn.dataset.cam as CamPreset, false);
     });
   });
@@ -1225,12 +1283,27 @@ async function boot() {
   loaderEl.style.display = "none";
   pool.preloadHeroesInBackground(boardConfigs);
 
+  const PAN_LIMIT = 7.4;
+
   // Debug & perf telemetry hook
   (window as unknown as Record<string, unknown>).__soulsChess = {
     chess,
     tapSquare: tryPlayerSquareTap,
     skipDuel: () => activeAnim?.skip(),
     getPieceCount: () => piecesBySquare.size,
+    getCameraState: () => ({
+      target: controls.target.toArray(),
+      position: camera.position.toArray(),
+      enablePan: controls.enablePan,
+      screenSpacePanning: controls.screenSpacePanning,
+      minDistance: controls.minDistance,
+    }),
+    panTargetForTest: (x: number, y: number, z: number) => {
+      camLerpTarget = null;
+      userHasOrbited = true;
+      controls.target.set(x, y, z);
+    },
+    sound,
     getRenderInfo: () => ({
       triangles: renderer.info.render.triangles,
       calls: renderer.info.render.calls,
@@ -1252,7 +1325,7 @@ async function boot() {
     if (camLerpTarget && !activeAnim) {
       camera.position.lerp(camLerpTarget.pos, Math.min(1, dt * 6.0));
       controls.target.lerp(camLerpTarget.target, Math.min(1, dt * 6.0));
-      if (camera.position.distanceTo(camLerpTarget.pos) < 0.04) {
+      if (camera.position.distanceTo(camLerpTarget.pos) < 0.04 && controls.target.distanceTo(camLerpTarget.target) < 0.04) {
         camera.position.copy(camLerpTarget.pos);
         controls.target.copy(camLerpTarget.target);
         camLerpTarget = null;
@@ -1261,6 +1334,19 @@ async function boot() {
 
     if (controls.enabled) {
       controls.update();
+      // Keep two-finger board panning bounded within the arena so edge files (A/H) can be centered without drifting away
+      const prevTx = controls.target.x;
+      const prevTy = controls.target.y;
+      const prevTz = controls.target.z;
+      const cx = THREE.MathUtils.clamp(prevTx, -PAN_LIMIT, PAN_LIMIT);
+      const cy = THREE.MathUtils.clamp(prevTy, 0.0, 1.5);
+      const cz = THREE.MathUtils.clamp(prevTz, -PAN_LIMIT, PAN_LIMIT);
+      if (cx !== prevTx || cy !== prevTy || cz !== prevTz) {
+        camera.position.x += cx - prevTx;
+        camera.position.y += cy - prevTy;
+        camera.position.z += cz - prevTz;
+        controls.target.set(cx, cy, cz);
+      }
     }
 
     if (activeAnim) {
@@ -1288,6 +1374,7 @@ async function boot() {
       );
     }
 
+    burstVfx.update(dt);
     updateEffects(elapsedSec);
     renderer.render(scene, camera);
   };

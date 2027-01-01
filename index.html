@@ -478,6 +478,24 @@
       background: rgba(108, 24, 28, 0.92);
       color: #ffe8e8;
     }
+    .btn.btn-icon {
+      flex: 0 0 auto;
+      width: var(--target);
+      padding: 0;
+    }
+    .btn.btn-icon[aria-pressed="true"] {
+      background: linear-gradient(180deg, rgba(32, 26, 39, 0.96) 0%, rgba(21, 17, 27, 0.98) 100%);
+      border-color: rgba(245, 149, 54, 0.48);
+      color: #f6e7cb;
+      box-shadow: none;
+    }
+    .btn.btn-icon[aria-pressed="false"] {
+      opacity: 0.62;
+      color: var(--text-muted);
+    }
+    .btn.btn-icon .icon-off { display: none; }
+    .btn.btn-icon[aria-pressed="false"] .icon-on { display: none; }
+    .btn.btn-icon[aria-pressed="false"] .icon-off { display: block; }
 
     /* Native Modal Dialogs (Modern Web Guidance) */
     dialog {
@@ -687,6 +705,19 @@
       <button type="button" class="btn" id="btnNewGame">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
         <span>New</span>
+      </button>
+
+      <button type="button" class="btn btn-icon" id="btnSound" aria-pressed="true" aria-label="Toggle sound and haptics" title="Sound & haptics">
+        <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+        </svg>
+        <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true">
+          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+          <line x1="23" y1="9" x2="17" y2="15"/>
+          <line x1="17" y1="9" x2="23" y2="15"/>
+        </svg>
       </button>
     </section>
   </div>

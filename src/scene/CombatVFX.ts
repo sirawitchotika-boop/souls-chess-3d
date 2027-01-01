@@ -1,9 +1,19 @@
 import * as THREE from "three";
 
+export type AttackVFXStyle = "k" | "q" | "r" | "b" | "n" | "p";
+
 export interface VFXHandle {
   group: THREE.Group;
   resetCombat: () => void;
-  triggerEpicImpact: (x: number, y: number, z: number, strikeYaw: number, heavy?: boolean) => void;
+  prepareStrike: (pieceType: AttackVFXStyle, targetX: number, targetZ: number, strikeYaw: number) => void;
+  triggerEpicImpact: (
+    x: number,
+    y: number,
+    z: number,
+    strikeYaw: number,
+    heavy?: boolean,
+    pieceType?: AttackVFXStyle,
+  ) => void;
   update: (
     globalT: number,
     dt: number,
@@ -21,6 +31,7 @@ export interface VFXHandle {
 const TRAIL_MAX_RINGS = 28;
 const TRAIL_LIFETIME = 0.24; // slightly richer slash persistence for dramatic movie arcs
 const MAX_IMPACT_SPARKS = 84;
+const ROOK_SHARD_COUNT = 14;
 
 interface TrailRing {
   base: THREE.Vector3;
@@ -308,6 +319,330 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
   crescentMesh.frustumCulled = false;
   group.add(crescentMesh);
 
+  // Secondary 3D Crescent for King's X-Execution Twin-Crescent & Queen's dual orbital cyclone ring
+  const crescentMat2 = crescentMat.clone();
+  const crescentMesh2 = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 3.5), crescentMat2);
+  crescentMesh2.visible = false;
+  crescentMesh2.frustumCulled = false;
+  group.add(crescentMesh2);
+
+  // KING SIGNATURE: Forked Sky Lightning Flash Bolt (billboarded vertically on Y)
+  const lightningMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uCore: { value: new THREE.Color("#ffffff") },
+      uTint: { value: new THREE.Color(isA ? "#ffd26a" : "#7ad8ff") },
+      uAlpha: { value: 0 },
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform vec3 uCore, uTint;
+      uniform float uAlpha, uTime;
+      float hash(float n) { return fract(sin(n) * 43758.5453); }
+      void main() {
+        if (uAlpha <= 0.002) discard;
+        float y = vUv.y;
+        float x = vUv.x * 2.0 - 1.0;
+        float stepSeed = floor(uTime * 34.0);
+        float seg = floor(y * 11.0);
+        float j0 = (hash(seg + stepSeed * 7.3) - 0.5) * 0.42;
+        float j1 = (hash(seg + 1.0 + stepSeed * 7.3) - 0.5) * 0.42;
+        float center = mix(j0, j1, fract(y * 11.0)) * (1.0 - abs(y - 0.45) * 0.6);
+        float dMain = abs(x - center);
+        // Secondary fork branching off mid-bolt
+        float forkCenter = center + (y - 0.35) * 0.68;
+        float dFork = abs(x - forkCenter);
+        float forkMask = smoothstep(0.32, 0.42, y) * smoothstep(0.86, 0.55, y);
+        float mainCore = exp(-dMain * 34.0);
+        float mainGlow = exp(-dMain * 8.5) * 0.72;
+        float forkGlow = exp(-dFork * 24.0) * forkMask * 0.78;
+        float vFade = smoothstep(0.0, 0.08, y) * smoothstep(1.0, 0.85, y);
+        float flicker = 0.78 + 0.22 * sin(uTime * 95.0);
+        float intensity = (mainCore * 1.4 + mainGlow + forkGlow) * vFade * flicker;
+        float a = clamp(intensity * uAlpha, 0.0, 1.0);
+        if (a <= 0.004) discard;
+        vec3 col = mix(uTint, uCore, clamp(mainCore * 1.2 + forkGlow * 0.5, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.55 * a, a);
+      }
+    `,
+  });
+  const lightningMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 6.2), lightningMat);
+  lightningMesh.visible = false;
+  lightningMesh.frustumCulled = false;
+  group.add(lightningMesh);
+
+  // QUEEN SIGNATURE: 360-degree Blazing / Void Cyclone Cylinder
+  const cycloneMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uCore: { value: new THREE.Color(isA ? "#fff4cc" : "#d8f4ff") },
+      uInner: { value: new THREE.Color(isA ? "#ff9224" : "#52b6ff") },
+      uOuter: { value: new THREE.Color(isA ? "#b82402" : "#5c2be8") },
+      uAlpha: { value: 0 },
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform vec3 uCore, uInner, uOuter;
+      uniform float uAlpha, uTime;
+      void main() {
+        if (uAlpha <= 0.002) discard;
+        float ang = vUv.x * 6.2831853;
+        float y = vUv.y;
+        float helix1 = sin(ang * 3.0 + y * 10.5 - uTime * 22.0);
+        float helix2 = sin(ang * 5.0 - y * 7.5 - uTime * 16.0);
+        float bands = smoothstep(0.05, 0.92, helix1 * 0.55 + helix2 * 0.45 + 0.38);
+        float vMask = smoothstep(0.0, 0.22, y) * smoothstep(1.0, 0.18, y);
+        float rim = smoothstep(0.18, 0.45, y) * smoothstep(0.85, 0.42, y);
+        float a = clamp((bands * 0.95 + rim * 0.35) * vMask * uAlpha, 0.0, 1.0);
+        if (a <= 0.004) discard;
+        vec3 col = mix(uOuter, uInner, clamp(bands * 0.85, 0.0, 1.0));
+        col = mix(col, uCore, clamp(pow(bands, 2.2) * 0.85, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.35 * a, a);
+      }
+    `,
+  });
+  const cycloneGeo = new THREE.CylinderGeometry(1.55, 0.88, 2.35, 24, 1, true);
+  const cycloneMesh = new THREE.Mesh(cycloneGeo, cycloneMat);
+  cycloneMesh.visible = false;
+  cycloneMesh.frustumCulled = false;
+  group.add(cycloneMesh);
+
+  // ROOK SIGNATURE: Glowing Seismic Crater (radial magma/obsidian fissure cracks on stone floor)
+  const craterMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uCore: { value: new THREE.Color(isA ? "#fff2b8" : "#c4e8ff") },
+      uHot: { value: new THREE.Color(isA ? "#ff6814" : "#448eff") },
+      uOuter: { value: new THREE.Color(isA ? "#991a00" : "#4622c8") },
+      uAlpha: { value: 0 },
+      uProgress: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform vec3 uCore, uHot, uOuter;
+      uniform float uAlpha, uProgress;
+      void main() {
+        if (uAlpha <= 0.002) discard;
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        float ang = atan(p.y, p.x);
+        // 7 jagged radiating seismic fracture cracks
+        float spokes = abs(sin(ang * 3.5 + sin(r * 14.0) * 0.45));
+        float crack = smoothstep(0.16, 0.015, spokes) * smoothstep(uProgress + 0.08, uProgress - 0.15, r) * (1.0 - r * 0.65);
+        float ring = smoothstep(0.15, 0.46, r) * smoothstep(0.75, 0.46, r) * 0.55;
+        float pitCore = exp(-r * r * 10.0) * 0.95;
+        float energy = clamp(crack * 1.4 + ring + pitCore, 0.0, 1.6);
+        float a = clamp(energy * smoothstep(1.0, 0.72, r) * uAlpha, 0.0, 1.0);
+        if (a <= 0.004) discard;
+        vec3 col = mix(uOuter, uHot, clamp(energy * 0.7, 0.0, 1.0));
+        col = mix(col, uCore, clamp(pitCore * 0.9 + crack * 0.55, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.35 * a, a);
+      }
+    `,
+  });
+  const craterMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 3.8), craterMat);
+  craterMesh.rotation.x = -Math.PI / 2;
+  craterMesh.position.y = 0.052;
+  craterMesh.visible = false;
+  group.add(craterMesh);
+
+  // ROOK SIGNATURE: 14 Pooled 3D Erupting Magma / Obsidian Shards (zero runtime allocations)
+  const shardGeo = new THREE.OctahedronGeometry(0.17, 0);
+  const shardMat = new THREE.MeshStandardMaterial({
+    color: isA ? 0x3b2218 : 0x161c2e,
+    roughness: 0.52,
+    metalness: 0.35,
+    emissive: isA ? 0xff5a12 : 0x3a8bff,
+    emissiveIntensity: 1.65,
+  });
+  interface ShardState {
+    mesh: THREE.Mesh;
+    active: boolean;
+    vx: number;
+    vy: number;
+    vz: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    age: number;
+    life: number;
+    baseScale: number;
+  }
+  const rookShards: ShardState[] = Array.from({ length: ROOK_SHARD_COUNT }, () => {
+    const m = new THREE.Mesh(shardGeo, shardMat);
+    m.visible = false;
+    group.add(m);
+    return { mesh: m, active: false, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, rz: 0, age: 0, life: 0.75, baseScale: 1 };
+  });
+
+  // BISHOP SIGNATURE: Glowing Cathedral Ground Sigil + Vertical Smite Beam
+  const sigilMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uCore: { value: new THREE.Color(isA ? "#fff7d6" : "#dcf6ff") },
+      uTint: { value: new THREE.Color(isA ? "#ffba42" : "#5cb8ff") },
+      uOuter: { value: new THREE.Color(isA ? "#c84b08" : "#5534e6") },
+      uAlpha: { value: 0 },
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform vec3 uCore, uTint, uOuter;
+      uniform float uAlpha, uTime;
+      void main() {
+        if (uAlpha <= 0.002) discard;
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+        float ang = atan(p.y, p.x);
+        float outerRing = smoothstep(0.045, 0.008, abs(r - 0.88));
+        float innerRing = smoothstep(0.04, 0.008, abs(r - 0.56));
+        float runes = smoothstep(0.45, 0.85, sin(ang * 12.0 + uTime * 3.0)) * smoothstep(0.09, 0.02, abs(r - 0.72));
+        // Inscribed gothic cathedral 4-point cross + diamond
+        float crossLine = (smoothstep(0.055, 0.01, abs(p.x)) + smoothstep(0.055, 0.01, abs(p.y))) * smoothstep(0.88, 0.78, r);
+        float diamond = smoothstep(0.05, 0.01, abs(abs(p.x) + abs(p.y) - 0.78));
+        float coreGlow = exp(-r * r * 6.5) * 0.75;
+        float energy = clamp(outerRing * 1.15 + innerRing + runes * 0.9 + crossLine * 0.65 + diamond * 0.9 + coreGlow, 0.0, 1.6);
+        float a = clamp(energy * uAlpha, 0.0, 1.0);
+        if (a <= 0.004) discard;
+        vec3 col = mix(uOuter, uTint, clamp(energy * 0.75, 0.0, 1.0));
+        col = mix(col, uCore, clamp(coreGlow + outerRing * 0.55, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.3 * a, a);
+      }
+    `,
+  });
+  const sigilMesh = new THREE.Mesh(new THREE.PlaneGeometry(2.75, 2.75), sigilMat);
+  sigilMesh.rotation.x = -Math.PI / 2;
+  sigilMesh.position.y = 0.056;
+  sigilMesh.visible = false;
+  group.add(sigilMesh);
+
+  const smiteBeamMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uCore: { value: new THREE.Color("#ffffff") },
+      uTint: { value: new THREE.Color(isA ? "#ffc454" : "#64c6ff") },
+      uOuter: { value: new THREE.Color(isA ? "#db4806" : "#4e2ce6") },
+      uAlpha: { value: 0 },
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      uniform vec3 uCore, uTint, uOuter;
+      uniform float uAlpha, uTime;
+      void main() {
+        if (uAlpha <= 0.002) discard;
+        float facing = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        float core = pow(facing, 2.0);
+        float streak = 0.72 + 0.28 * sin(vUv.x * 25.13 + uTime * 14.0) * sin(vUv.y * 14.0 - uTime * 26.0);
+        float vFade = smoothstep(0.0, 0.08, vUv.y) * smoothstep(1.0, 0.55, vUv.y);
+        float intensity = (core * 1.35 + facing * 0.65) * streak * vFade;
+        float a = clamp(intensity * uAlpha, 0.0, 1.0);
+        if (a <= 0.004) discard;
+        vec3 col = mix(uOuter, uTint, clamp(facing * 0.9, 0.0, 1.0));
+        col = mix(col, uCore, clamp(core * 1.15, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.55 * a, a);
+      }
+    `,
+  });
+  const smiteBeamGeo = new THREE.CylinderGeometry(0.68, 0.88, 9.5, 20, 1, true);
+  const smiteBeamMesh = new THREE.Mesh(smiteBeamGeo, smiteBeamMat);
+  smiteBeamMesh.visible = false;
+  smiteBeamMesh.frustumCulled = false;
+  group.add(smiteBeamMesh);
+
+  // KNIGHT SIGNATURE: Directional 3D Sonic-Boom Mach Cone
+  const sonicConeMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uCore: { value: new THREE.Color(isA ? "#fff6d8" : "#e6faff") },
+      uTint: { value: new THREE.Color(isA ? "#ffaa38" : "#5ec8ff") },
+      uOuter: { value: new THREE.Color(isA ? "#cc3404" : "#4436e8") },
+      uAlpha: { value: 0 },
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform vec3 uCore, uTint, uOuter;
+      uniform float uAlpha, uTime;
+      void main() {
+        if (uAlpha <= 0.002) discard;
+        // vUv.y: 0 = wide trailing rim, 1 = sharp nose tip
+        float y = vUv.y;
+        float machLip = smoothstep(0.0, 0.25, y) * smoothstep(0.62, 0.18, y);
+        float nose = smoothstep(0.55, 0.96, y) * smoothstep(1.0, 0.90, y) * 0.85;
+        float ribs = 0.78 + 0.22 * sin(vUv.x * 31.4 - uTime * 22.0);
+        float a = clamp((machLip * 1.15 + nose) * ribs * uAlpha, 0.0, 1.0);
+        if (a <= 0.004) discard;
+        vec3 col = mix(uOuter, uTint, clamp(y * 0.8 + machLip * 0.4, 0.0, 1.0));
+        col = mix(col, uCore, clamp(machLip * 0.85 + nose * 0.8, 0.0, 1.0));
+        gl_FragColor = vec4(col * 1.45 * a, a);
+      }
+    `,
+  });
+  const sonicConeGeo = new THREE.ConeGeometry(1.15, 2.45, 22, 1, true);
+  // Rotate cone so tip points along +Z (strike forward heading!)
+  sonicConeGeo.rotateX(Math.PI / 2);
+  const sonicConeMesh = new THREE.Mesh(sonicConeGeo, sonicConeMat);
+  sonicConeMesh.visible = false;
+  sonicConeMesh.frustumCulled = false;
+  group.add(sonicConeMesh);
+
   // Anamorphic Movie Impact Lens-Flare + Starburst (billboarded to camera right at Hit-Stop)
   const flareMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -386,9 +721,13 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
   const shockDuration = isA ? 0.62 : 0.68;
   let epicAge = -1;
   let epicHeavy = false;
-  const epicDuration = 0.68;
+  let epicStyle: AttackVFXStyle = "k";
+  let epicYaw = 0;
+  const epicDuration = 0.76;
   let epicOriginX = 0;
   let epicOriginZ = 0;
+  let sigilChargeActive = false;
+  let sigilChargeAge = 0;
 
   const spawnSpark = (
     x: number, y: number, z: number,
@@ -405,50 +744,206 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
     s.size = size;
   };
 
-  const triggerEpicImpact = (x: number, y: number, z: number, strikeYaw: number, heavy = false) => {
+  const prepareStrike = (pieceType: AttackVFXStyle, targetX: number, targetZ: number, strikeYaw: number) => {
+    epicStyle = pieceType;
+    epicYaw = strikeYaw;
+    if (pieceType === "b") {
+      // Bishop channels a glowing runic ground sigil beneath the defender during staff windup!
+      sigilChargeActive = true;
+      sigilChargeAge = 0;
+      sigilMesh.position.set(targetX, 0.056, targetZ);
+      sigilMesh.scale.setScalar(0.55);
+      sigilMesh.visible = true;
+    } else {
+      sigilChargeActive = false;
+      sigilMesh.visible = false;
+    }
+  };
+
+  const triggerEpicImpact = (
+    x: number,
+    y: number,
+    z: number,
+    strikeYaw: number,
+    heavy = false,
+    pieceType: AttackVFXStyle = "k",
+  ) => {
     epicAge = 0;
     epicHeavy = heavy;
+    epicStyle = pieceType;
+    epicYaw = strikeYaw;
     epicOriginX = x;
     epicOriginZ = z;
     shockAge = 0;
 
+    // Hide all signature meshes first, then activate only the attacking class's signature VFX
+    crescentMesh.visible = false;
+    crescentMesh2.visible = false;
+    lightningMesh.visible = false;
+    cycloneMesh.visible = false;
+    craterMesh.visible = false;
+    sigilMesh.visible = false;
+    smiteBeamMesh.visible = false;
+    sonicConeMesh.visible = false;
+    for (let i = 0; i < rookShards.length; i++) {
+      rookShards[i].active = false;
+      rookShards[i].mesh.visible = false;
+    }
+
     shockMesh.position.set(x, 0.06, z);
     outerShockMesh.position.set(x, 0.055, z);
-
-    // 3D Crescent Energy Slash tilted dramatically along the strike heading
-    crescentMesh.position.set(x, Math.max(0.75, y), z);
-    crescentMesh.rotation.set(-Math.PI * 0.36, strikeYaw, heavy ? 0.32 : -0.22);
-    crescentMesh.visible = true;
 
     // Anamorphic movie flash right at contact point
     flareMesh.position.set(x, Math.max(0.85, y), z);
     flareMesh.visible = true;
 
     // Dynamic armor-illuminating clash point light
-    clashLight.position.set(x, Math.max(1.05, y + 0.3), z);
-    clashLight.intensity = heavy ? 26 : 18;
+    clashLight.position.set(x, Math.max(1.05, y + 0.35), z);
+    clashLight.intensity = pieceType === "k" ? 34 : pieceType === "p" ? 14 : heavy ? 28 : 22;
     clashLight.visible = true;
 
-    // 360-degree swirling ember/ash vortex around the clash zone
-    const vortexCount = heavy ? 34 : 24;
-    for (let i = 0; i < vortexCount; i++) {
-      sparkSeedCounter += 2.71;
-      const ang = (i / vortexCount) * Math.PI * 2 + rand(sparkSeedCounter) * 0.35;
-      const rad = 0.45 + rand(sparkSeedCounter + 1.3) * 0.95;
-      const tangentX = -Math.sin(ang);
-      const tangentZ = Math.cos(ang);
-      const swirlSpd = (heavy ? 2.6 : 1.9) + rand(sparkSeedCounter + 2.1) * 1.6;
-      const outSpd = 0.9 + rand(sparkSeedCounter + 3.4) * 1.4;
-      spawnSpark(
-        x + Math.cos(ang) * rad,
-        0.14 + rand(sparkSeedCounter + 4.7) * 0.65,
-        z + Math.sin(ang) * rad,
-        tangentX * swirlSpd + Math.cos(ang) * outSpd,
-        1.5 + rand(sparkSeedCounter + 5.9) * 2.6,
-        tangentZ * swirlSpd + Math.sin(ang) * outSpd,
-        0.38 + rand(sparkSeedCounter + 6.3) * 0.34,
-        (heavy ? 0.052 : 0.042) + rand(sparkSeedCounter + 7.1) * 0.036,
-      );
+    const fwdX = Math.sin(strikeYaw);
+    const fwdZ = Math.cos(strikeYaw);
+
+    if (pieceType === "k") {
+      // KING: Twin-Crescent Execution (criss-cross X) + Forked Sky Lightning Flash
+      crescentMesh.position.set(x, Math.max(0.95, y), z);
+      crescentMesh.rotation.set(-Math.PI * 0.30, strikeYaw, 0.44);
+      crescentMesh.visible = true;
+
+      crescentMesh2.position.set(x, Math.max(0.95, y), z);
+      crescentMesh2.rotation.set(-Math.PI * 0.30, strikeYaw, -0.44);
+      crescentMesh2.visible = true;
+
+      lightningMesh.position.set(x, 3.1, z);
+      lightningMesh.rotation.set(0, strikeYaw, 0);
+      lightningMesh.visible = true;
+    } else if (pieceType === "q") {
+      // QUEEN: 360-degree Blazing / Void Cyclone Ring + twin horizontal orbital slashes
+      cycloneMesh.position.set(x, 1.18, z);
+      cycloneMesh.scale.set(0.65, 0.85, 0.65);
+      cycloneMesh.visible = true;
+
+      crescentMesh.position.set(x, Math.max(0.92, y), z);
+      crescentMesh.rotation.set(-Math.PI * 0.5, strikeYaw, 0);
+      crescentMesh.visible = true;
+
+      crescentMesh2.position.set(x, Math.max(0.62, y - 0.3), z);
+      crescentMesh2.rotation.set(-Math.PI * 0.5, strikeYaw + Math.PI, 0);
+      crescentMesh2.visible = true;
+    } else if (pieceType === "r") {
+      // ROOK: Glowing Seismic Crater + 14 Erupting Magma / Obsidian Shards
+      craterMesh.position.set(x, 0.052, z);
+      craterMesh.rotation.set(-Math.PI / 2, 0, strikeYaw);
+      craterMesh.scale.setScalar(0.55);
+      craterMesh.visible = true;
+
+      for (let i = 0; i < rookShards.length; i++) {
+        sparkSeedCounter += 3.17;
+        const sh = rookShards[i];
+        const ang = (i / rookShards.length) * Math.PI * 2 + rand(sparkSeedCounter) * 0.4;
+        const rad = 0.20 + rand(sparkSeedCounter + 1.1) * 0.45;
+        const outSpd = 1.6 + rand(sparkSeedCounter + 2.3) * 2.4;
+        sh.active = true;
+        sh.age = 0;
+        sh.life = 0.58 + rand(sparkSeedCounter + 3.7) * 0.28;
+        sh.baseScale = 0.65 + rand(sparkSeedCounter + 4.9) * 0.85;
+        sh.vx = Math.cos(ang) * outSpd;
+        sh.vy = 4.2 + rand(sparkSeedCounter + 5.3) * 3.4;
+        sh.vz = Math.sin(ang) * outSpd;
+        sh.rx = (rand(sparkSeedCounter + 6.1) - 0.5) * 14;
+        sh.ry = (rand(sparkSeedCounter + 7.2) - 0.5) * 14;
+        sh.rz = (rand(sparkSeedCounter + 8.4) - 0.5) * 14;
+        sh.mesh.position.set(x + Math.cos(ang) * rad, 0.14, z + Math.sin(ang) * rad);
+        sh.mesh.scale.set(sh.baseScale * 0.85, sh.baseScale * 1.45, sh.baseScale * 0.8);
+        sh.mesh.visible = true;
+      }
+    } else if (pieceType === "b") {
+      // BISHOP: Ground Sigil Flare + Towering Vertical Cathedral Smite Beam
+      sigilChargeActive = false;
+      sigilMesh.position.set(x, 0.056, z);
+      sigilMesh.scale.setScalar(1.05);
+      sigilMesh.visible = true;
+
+      smiteBeamMesh.position.set(x, 4.75, z);
+      smiteBeamMesh.scale.set(1.0, 1.0, 1.0);
+      smiteBeamMesh.visible = true;
+    } else if (pieceType === "n") {
+      // KNIGHT: Directional Sonic-Boom Mach Cone + Barrier Ring + Hoof Sparks
+      sonicConeMesh.position.set(x + fwdX * 0.25, Math.max(0.88, y), z + fwdZ * 0.25);
+      sonicConeMesh.rotation.set(0, strikeYaw, 0);
+      sonicConeMesh.scale.set(0.55, 0.55, 0.65);
+      sonicConeMesh.visible = true;
+
+      crescentMesh.position.set(x, Math.max(0.88, y), z);
+      crescentMesh.rotation.set(0, strikeYaw, 0);
+      crescentMesh.visible = true;
+    } else {
+      // PAWN: Crisp Steel Spark (lean, sharp, grounded metallic flare — no giant magic dome)
+      crescentMesh.position.set(x, Math.max(0.82, y), z);
+      crescentMesh.rotation.set(-Math.PI * 0.38, strikeYaw, -0.22);
+      crescentMesh.visible = true;
+    }
+
+    // Class-tailored spark burst pattern
+    if (pieceType === "n") {
+      // Knight: directional forward sonic cone + rising hoof sparks
+      for (let i = 0; i < 32; i++) {
+        sparkSeedCounter += 2.33;
+        const spreadA = (rand(sparkSeedCounter) - 0.5) * 1.15;
+        const dirA = strikeYaw + spreadA;
+        const spd = 2.8 + rand(sparkSeedCounter + 1.4) * 3.8;
+        const isHoof = i < 12;
+        spawnSpark(
+          x + (rand(sparkSeedCounter + 2.1) - 0.5) * 0.5,
+          isHoof ? 0.10 : Math.max(0.55, y) + (rand(sparkSeedCounter + 3.2) - 0.5) * 0.45,
+          z + (rand(sparkSeedCounter + 4.3) - 0.5) * 0.5,
+          Math.sin(dirA) * spd,
+          (isHoof ? 2.4 : 1.0) + rand(sparkSeedCounter + 5.1) * 2.4,
+          Math.cos(dirA) * spd,
+          0.32 + rand(sparkSeedCounter + 6.4) * 0.28,
+          0.038 + rand(sparkSeedCounter + 7.2) * 0.032,
+        );
+      }
+    } else if (pieceType === "p") {
+      // Pawn: crisp, tight metallic steel spark fan
+      for (let i = 0; i < 22; i++) {
+        sparkSeedCounter += 2.19;
+        const ang = strikeYaw + (rand(sparkSeedCounter) - 0.5) * 2.2;
+        const spd = 2.0 + rand(sparkSeedCounter + 1.2) * 2.8;
+        spawnSpark(
+          x + (rand(sparkSeedCounter + 2.4) - 0.5) * 0.16,
+          Math.max(0.75, y) + (rand(sparkSeedCounter + 3.5) - 0.5) * 0.20,
+          z + (rand(sparkSeedCounter + 4.6) - 0.5) * 0.16,
+          Math.sin(ang) * spd,
+          1.2 + rand(sparkSeedCounter + 5.7) * 2.5,
+          Math.cos(ang) * spd,
+          0.22 + rand(sparkSeedCounter + 6.8) * 0.22,
+          0.028 + rand(sparkSeedCounter + 7.9) * 0.022,
+        );
+      }
+    } else {
+      // King / Queen / Rook / Bishop: 360-degree swirling ember/light/magma vortex
+      const vortexCount = pieceType === "q" || pieceType === "k" ? 38 : 30;
+      for (let i = 0; i < vortexCount; i++) {
+        sparkSeedCounter += 2.71;
+        const ang = (i / vortexCount) * Math.PI * 2 + rand(sparkSeedCounter) * 0.35;
+        const rad = pieceType === "b" ? 0.25 + rand(sparkSeedCounter + 1.3) * 0.75 : 0.45 + rand(sparkSeedCounter + 1.3) * 0.95;
+        const tangentX = -Math.sin(ang);
+        const tangentZ = Math.cos(ang);
+        const swirlSpd = (pieceType === "q" ? 3.8 : heavy ? 2.6 : 1.9) + rand(sparkSeedCounter + 2.1) * 1.6;
+        const outSpd = (pieceType === "b" ? 0.5 : 1.1) + rand(sparkSeedCounter + 3.4) * 1.5;
+        spawnSpark(
+          x + Math.cos(ang) * rad,
+          0.14 + rand(sparkSeedCounter + 4.7) * (pieceType === "b" ? 1.8 : 0.65),
+          z + Math.sin(ang) * rad,
+          tangentX * swirlSpd + Math.cos(ang) * outSpd,
+          (pieceType === "b" ? 3.6 : 1.6) + rand(sparkSeedCounter + 5.9) * 2.8,
+          tangentZ * swirlSpd + Math.sin(ang) * outSpd,
+          0.40 + rand(sparkSeedCounter + 6.3) * 0.34,
+          (heavy ? 0.052 : 0.044) + rand(sparkSeedCounter + 7.1) * 0.036,
+        );
+      }
     }
   };
 
@@ -460,18 +955,32 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
     impactTriggered = false;
     shockAge = -1;
     epicAge = -1;
+    sigilChargeActive = false;
+    sigilChargeAge = 0;
     shockMesh.visible = false;
     outerShockMesh.visible = false;
     crescentMesh.visible = false;
+    crescentMesh2.visible = false;
+    lightningMesh.visible = false;
+    cycloneMesh.visible = false;
+    craterMesh.visible = false;
+    sigilMesh.visible = false;
+    smiteBeamMesh.visible = false;
+    sonicConeMesh.visible = false;
     flareMesh.visible = false;
     clashLight.intensity = 0;
     clashLight.visible = false;
+    for (let i = 0; i < rookShards.length; i++) {
+      rookShards[i].active = false;
+      rookShards[i].mesh.visible = false;
+    }
     for (let i = 0; i < sparks.length; i++) sparks[i].active = false;
   };
 
   return {
     group,
     resetCombat,
+    prepareStrike,
     triggerEpicImpact,
     update(globalT, dt, animName, clipT, bladeBase, bladeTip, originX, originZ = 0, customImpactTime, cameraQuat) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -696,54 +1205,206 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
         outerShockMesh.visible = false;
       }
 
-      // Update movie-grade impact burst: dynamic clash light + 3D crescent wave + anamorphic flare
+      // Bishop pre-impact windup: rotating glowing ground sigil charging beneath target
+      if (sigilChargeActive && epicAge < 0) {
+        if (stepDt > 0) sigilChargeAge += stepDt;
+        const cp = Math.min(1, sigilChargeAge / 0.42);
+        sigilMesh.visible = true;
+        sigilMesh.rotation.z = globalT * 1.45;
+        sigilMesh.scale.setScalar(0.55 + cp * 0.52);
+        sigilMat.uniforms.uTime.value = globalT;
+        sigilMat.uniforms.uAlpha.value = smoothstep(0.0, 0.25, cp) * 0.85;
+      }
+
+      // Update movie-grade class-signature impact burst
       if (epicAge >= 0) {
         if (stepDt > 0) epicAge += stepDt;
         const ep = epicAge / epicDuration;
         if (ep >= 1.0) {
           epicAge = -1;
           crescentMesh.visible = false;
+          crescentMesh2.visible = false;
+          lightningMesh.visible = false;
+          cycloneMesh.visible = false;
+          craterMesh.visible = false;
+          sigilMesh.visible = false;
+          smiteBeamMesh.visible = false;
+          sonicConeMesh.visible = false;
           flareMesh.visible = false;
           clashLight.intensity = 0;
           clashLight.visible = false;
+          for (let i = 0; i < rookShards.length; i++) {
+            rookShards[i].active = false;
+            rookShards[i].mesh.visible = false;
+          }
         } else {
           // 1. Dynamic clash point-light flash
-          const lightFrac = Math.max(0, 1.0 - ep / 0.82);
+          const lightFrac = Math.max(0, 1.0 - ep / 0.84);
+          const peakLight = epicStyle === "k" ? 34 : epicStyle === "p" ? 14 : epicHeavy ? 28 : 22;
           clashLight.visible = lightFrac > 0.01;
-          clashLight.intensity = (epicHeavy ? 26 : 18) * lightFrac * lightFrac;
+          clashLight.intensity = peakLight * lightFrac * lightFrac;
 
-          // 2. Expanding 3D crescent energy wave
-          crescentMesh.visible = true;
           const ce = 1.0 - Math.pow(1.0 - ep, 2.3);
-          const cScale = 0.55 + ce * (epicHeavy ? 2.65 : 2.05);
-          crescentMesh.scale.set(cScale, cScale, 1);
-          crescentMat.uniforms.uTime.value = globalT;
-          crescentMat.uniforms.uAlpha.value = smoothstep(0.0, 0.08, ep) * Math.pow(1.0 - ep, 1.35) * 1.0;
+
+          // 2. Class-unique signature VFX updates
+          if (epicStyle === "k") {
+            // KING: Twin-Crescent Execution (criss-cross X) + Forked Sky Lightning Flash
+            const cScale = 0.65 + ce * 2.75;
+            const cAlpha = smoothstep(0.0, 0.08, ep) * Math.pow(1.0 - ep, 1.35);
+            crescentMesh.visible = true;
+            crescentMesh.scale.set(cScale, cScale, 1);
+            crescentMat.uniforms.uTime.value = globalT;
+            crescentMat.uniforms.uAlpha.value = cAlpha;
+
+            crescentMesh2.visible = true;
+            crescentMesh2.scale.set(cScale * 0.94, cScale * 0.94, 1);
+            crescentMat2.uniforms.uTime.value = globalT * 1.15;
+            crescentMat2.uniforms.uAlpha.value = cAlpha * 0.96;
+
+            const lp = Math.min(1, ep / 0.56);
+            if (lp < 1.0) {
+              lightningMesh.visible = true;
+              lightningMesh.scale.set(0.85 + lp * 0.55, 1.0, 1.0);
+              lightningMat.uniforms.uTime.value = globalT;
+              lightningMat.uniforms.uAlpha.value = smoothstep(0.0, 0.05, lp) * Math.pow(1.0 - lp, 1.55);
+            } else {
+              lightningMesh.visible = false;
+            }
+          } else if (epicStyle === "q") {
+            // QUEEN: 360-degree Blazing / Void Cyclone Ring + twin horizontal orbital rings
+            cycloneMesh.visible = true;
+            cycloneMesh.rotation.y = epicYaw + ep * 9.5;
+            const cycR = 0.65 + ce * 1.35;
+            const cycH = 0.95 + ep * 0.55;
+            cycloneMesh.scale.set(cycR, cycH, cycR);
+            cycloneMat.uniforms.uTime.value = globalT;
+            cycloneMat.uniforms.uAlpha.value = smoothstep(0.0, 0.09, ep) * Math.pow(1.0 - ep, 1.3) * 0.96;
+
+            const ringScale = 0.72 + ce * 2.55;
+            const ringAlpha = smoothstep(0.0, 0.08, ep) * Math.pow(1.0 - ep, 1.35);
+            crescentMesh.visible = true;
+            crescentMesh.rotation.z = ep * 6.5;
+            crescentMesh.scale.set(ringScale, ringScale, 1);
+            crescentMat.uniforms.uTime.value = globalT;
+            crescentMat.uniforms.uAlpha.value = ringAlpha;
+
+            crescentMesh2.visible = true;
+            crescentMesh2.rotation.z = -ep * 7.2;
+            crescentMesh2.scale.set(ringScale * 0.85, ringScale * 0.85, 1);
+            crescentMat2.uniforms.uTime.value = globalT * 1.2;
+            crescentMat2.uniforms.uAlpha.value = ringAlpha * 0.90;
+          } else if (epicStyle === "r") {
+            // ROOK: Glowing Seismic Crater + 14 Erupting Magma / Obsidian Shards
+            craterMesh.visible = true;
+            const crScale = 0.65 + ce * 0.95;
+            craterMesh.scale.setScalar(crScale);
+            craterMat.uniforms.uProgress.value = Math.min(1.0, ep * 2.8);
+            craterMat.uniforms.uAlpha.value = smoothstep(0.0, 0.07, ep) * Math.pow(1.0 - ep, 1.25);
+
+            for (let i = 0; i < rookShards.length; i++) {
+              const sh = rookShards[i];
+              if (!sh.active) continue;
+              if (stepDt > 0) {
+                sh.age += stepDt;
+                if (sh.age >= sh.life) {
+                  sh.active = false;
+                  sh.mesh.visible = false;
+                  continue;
+                }
+                sh.vy -= 14.5 * stepDt;
+                sh.mesh.position.x += sh.vx * stepDt;
+                sh.mesh.position.y += sh.vy * stepDt;
+                sh.mesh.position.z += sh.vz * stepDt;
+                if (sh.mesh.position.y < 0.11) {
+                  sh.mesh.position.y = 0.11;
+                  sh.vy = Math.abs(sh.vy) * 0.28;
+                  sh.vx *= 0.55;
+                  sh.vz *= 0.55;
+                }
+                sh.mesh.rotation.x += sh.rx * stepDt;
+                sh.mesh.rotation.y += sh.ry * stepDt;
+                sh.mesh.rotation.z += sh.rz * stepDt;
+              }
+              const sp = sh.age / sh.life;
+              const shrink = Math.max(0.01, 1.0 - smoothstep(0.65, 1.0, sp));
+              sh.mesh.scale.set(sh.baseScale * 0.85 * shrink, sh.baseScale * 1.45 * shrink, sh.baseScale * 0.8 * shrink);
+            }
+          } else if (epicStyle === "b") {
+            // BISHOP: Glowing Cathedral Ground Sigil + Towering Vertical Smite Beam
+            sigilMesh.visible = true;
+            sigilMesh.rotation.z = globalT * 2.2;
+            sigilMesh.scale.setScalar(1.05 + ce * 0.35);
+            sigilMat.uniforms.uTime.value = globalT;
+            sigilMat.uniforms.uAlpha.value = smoothstep(0.0, 0.05, ep) * Math.pow(1.0 - ep, 1.25);
+
+            const bp = Math.min(1, ep / 0.84);
+            if (bp < 1.0) {
+              smiteBeamMesh.visible = true;
+              const width = 0.55 + smoothstep(0.0, 0.12, bp) * 0.72 * (1.0 - bp * 0.55);
+              smiteBeamMesh.scale.set(width, 1.0, width);
+              smiteBeamMat.uniforms.uTime.value = globalT;
+              smiteBeamMat.uniforms.uAlpha.value = smoothstep(0.0, 0.06, bp) * Math.pow(1.0 - bp, 1.4);
+            } else {
+              smiteBeamMesh.visible = false;
+            }
+          } else if (epicStyle === "n") {
+            // KNIGHT: Directional 3D Sonic-Boom Mach Cone + Barrier Ring
+            const fwdX = Math.sin(epicYaw);
+            const fwdZ = Math.cos(epicYaw);
+            sonicConeMesh.visible = true;
+            sonicConeMesh.position.x = epicOriginX + fwdX * (0.25 + ce * 1.25);
+            sonicConeMesh.position.z = epicOriginZ + fwdZ * (0.25 + ce * 1.25);
+            const coneW = 0.55 + ce * 1.25;
+            const coneL = 0.72 + ce * 0.95;
+            sonicConeMesh.scale.set(coneW, coneW, coneL);
+            sonicConeMat.uniforms.uTime.value = globalT;
+            sonicConeMat.uniforms.uAlpha.value = smoothstep(0.0, 0.07, ep) * Math.pow(1.0 - ep, 1.4);
+
+            crescentMesh.visible = true;
+            const cScale = 0.55 + ce * 1.85;
+            crescentMesh.scale.set(cScale, cScale, 1);
+            crescentMat.uniforms.uTime.value = globalT;
+            crescentMat.uniforms.uAlpha.value = smoothstep(0.0, 0.07, ep) * Math.pow(1.0 - ep, 1.55) * 0.85;
+          } else {
+            // PAWN: Crisp Steel Spark (lean, quick, focused metallic slash)
+            const pp = Math.min(1, ep / 0.65);
+            if (pp < 1.0) {
+              crescentMesh.visible = true;
+              const cScale = 0.45 + pp * 1.25;
+              crescentMesh.scale.set(cScale, cScale, 1);
+              crescentMat.uniforms.uTime.value = globalT;
+              crescentMat.uniforms.uAlpha.value = smoothstep(0.0, 0.08, pp) * Math.pow(1.0 - pp, 1.65) * 0.82;
+            } else {
+              crescentMesh.visible = false;
+            }
+          }
 
           // 3. Billboarded anamorphic horizontal lens-flare (peaks right during Hit-Stop!)
-          const fp = Math.min(1, ep / 0.62);
+          const fp = Math.min(1, ep / (epicStyle === "p" ? 0.46 : 0.64));
           if (fp < 1.0) {
             flareMesh.visible = true;
             if (cameraQuat) flareMesh.quaternion.copy(cameraQuat);
-            const fScaleX = (epicHeavy ? 1.35 : 1.05) * (0.75 + fp * 0.85);
-            const fScaleY = (epicHeavy ? 1.15 : 0.90) * (1.0 - fp * 0.35);
+            const baseScale = epicStyle === "p" ? 0.78 : epicStyle === "k" ? 1.48 : epicHeavy ? 1.32 : 1.08;
+            const fScaleX = baseScale * (0.75 + fp * 0.85);
+            const fScaleY = baseScale * 0.85 * (1.0 - fp * 0.35);
             flareMesh.scale.set(fScaleX, fScaleY, 1);
-            flareMat.uniforms.uAlpha.value = Math.pow(1.0 - fp, 1.7) * 0.95;
+            flareMat.uniforms.uAlpha.value = Math.pow(1.0 - fp, 1.7) * (epicStyle === "p" ? 0.88 : 0.96);
           } else {
             flareMesh.visible = false;
           }
 
-          // Subtle swirl boost around impact center during early burst
-          if (stepDt > 0 && ep < 0.45) {
+          // 4. Swirl boost around impact center during early burst (strongest for Queen's 360 cyclone!)
+          if (stepDt > 0 && ep < 0.48 && epicStyle !== "n" && epicStyle !== "p") {
+            const swirlGain = epicStyle === "q" ? 7.2 : 3.8;
             for (let i = 0; i < sparks.length; i++) {
               const s = sparks[i];
               if (!s.active) continue;
               const dx = s.x - epicOriginX;
               const dz = s.z - epicOriginZ;
               const r = Math.hypot(dx, dz);
-              if (r > 0.15 && r < 2.4) {
-                s.vx += (-dz / r) * stepDt * 3.8;
-                s.vz += (dx / r) * stepDt * 3.8;
+              if (r > 0.15 && r < 2.6) {
+                s.vx += (-dz / r) * stepDt * swirlGain;
+                s.vz += (dx / r) * stepDt * swirlGain;
               }
             }
           }

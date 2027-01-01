@@ -11,6 +11,8 @@ export interface VFXHandle {
     bladeBase: THREE.Vector3,
     bladeTip: THREE.Vector3,
     originX: number,
+    originZ?: number,
+    customImpactTime?: number,
   ) => void;
 }
 
@@ -307,7 +309,7 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
   return {
     group,
     resetCombat,
-    update(globalT, dt, animName, clipT, bladeBase, bladeTip, originX) {
+    update(globalT, dt, animName, clipT, bladeBase, bladeTip, originX, originZ = 0, customImpactTime) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       ptMat.uniforms.uViewportHeight.value = Math.max(320, window.innerHeight * dpr);
       ribMat.uniforms.uTime.value = globalT;
@@ -319,12 +321,18 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
         resetCombat();
       }
 
-      // Compute exact clip-synced active swing envelope based on measured mocap blade velocity profiles:
-      // - King A (great_sword_slash):       active cleave 0.70s..1.14s, impact peak at 0.88s
-      // - King B (great_sword_spin_attack): Beat 1 spin 0.24s..0.70s, Beat 2 heavy slam 0.84s..1.30s, slam peak at 1.18s
+      // Compute clip-synced active swing envelope
       let swingGate = 0;
       if (animName === "attack") {
-        if (isA) {
+        if (customImpactTime !== undefined) {
+          swingGate = windowEnvelope(
+            clipT,
+            Math.max(0.08, customImpactTime - 0.28),
+            Math.max(0.14, customImpactTime - 0.14),
+            customImpactTime + 0.18,
+            customImpactTime + 0.30,
+          );
+        } else if (isA) {
           swingGate = windowEnvelope(clipT, 0.70, 0.78, 1.04, 1.14);
         } else {
           const beat1 = windowEnvelope(clipT, 0.24, 0.34, 0.60, 0.70);
@@ -421,15 +429,15 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
         }
 
         // Trigger exact impact burst + ground shockwave at the measured strike peak
-        const impactTime = isA ? 0.88 : 1.18;
+        const impactTime = customImpactTime ?? (isA ? 0.88 : 1.18);
         if (!impactTriggered && clipT >= impactTime) {
           impactTriggered = true;
           shockAge = 0;
 
           // Center ground shockwave directly under the strike impact point
           const impactX = isA ? originX + (bladeTip.x - originX) * 0.35 : bladeTip.x;
-          const impactZ = isA ? Math.max(0.18, bladeTip.z * 0.38) : bladeTip.z * 0.65;
-          shockMesh.position.set(impactX, 0.095, impactZ);
+          const impactZ = isA ? originZ + (bladeTip.z - originZ) * 0.38 : originZ + (bladeTip.z - originZ) * 0.65;
+          shockMesh.position.set(impactX, 0.06, impactZ);
 
           const burstCount = isA ? 22 : 26;
           const bx = isA ? (bladeBase.x + bladeTip.x) * 0.55 : bladeTip.x;
@@ -612,7 +620,7 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
         setPt(
           originX + Math.sin(ang) * rad + eddyX,
           startY + easedY * travelY,
-          Math.cos(ang) * rad * 0.85 + eddyZ,
+          originZ + Math.cos(ang) * rad * 0.85 + eddyZ,
           cScratch,
           baseSize * sizeCurve,
           alpha,

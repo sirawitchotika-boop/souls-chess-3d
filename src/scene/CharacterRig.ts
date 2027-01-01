@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 
 export type AnimName = "idle" | "move" | "attack" | "defeat";
 
@@ -32,6 +33,8 @@ export interface CharacterConfig {
   animUrls: Record<AnimName, string>;
   attackSpeedCurve?: (clipTime: number) => number;
   attackTrimEnd?: number;
+  attackImpactTime?: number;
+  baseOffsetY?: number;
 }
 
 export interface LoadedKing {
@@ -46,6 +49,7 @@ export interface LoadedKing {
   bladeBase: THREE.Object3D;
   bladeTip: THREE.Object3D;
   headMarker: THREE.Object3D;
+  attackImpactTime: number;
   currentAnim: AnimName;
   play: (name: AnimName, timeOverride?: number) => void;
   update: (dt: number) => void;
@@ -54,6 +58,15 @@ export interface LoadedKing {
   getGripWorldCenter: () => THREE.Vector3;
   getClipTime: () => number;
   isAttackComplete: () => boolean;
+}
+
+export interface RigPool {
+  preload: (
+    configs: CharacterConfig[],
+    onProgress?: (loaded: number, total: number, label: string) => void,
+  ) => Promise<void>;
+  spawn: (cfg: CharacterConfig, idlePhase?: number) => LoadedKing;
+  dispose: () => void;
 }
 
 interface FingerChain {
@@ -193,22 +206,35 @@ function computeShaftCenterXZ(
   return { x: fallbackCenter.x, z: fallbackCenter.z };
 }
 
-export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
-  const loader = createLoader();
+function prepareCharacterMaterials(scene: THREE.Object3D, side: "white" | "black") {
+  scene.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      m.castShadow = true;
+      m.receiveShadow = true;
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      mats.forEach((mat) => {
+        if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+          const sm = mat as THREE.MeshStandardMaterial;
+          sm.envMapIntensity = side === "white" ? 1.15 : 1.35;
+          sm.roughness = Math.min(0.95, Math.max(0.22, sm.roughness * 0.92));
+        }
+      });
+    }
+  });
+}
 
-  const [charGltf, weaponGltf, idleG, moveG, atkG, defG] = await Promise.all([
-    loader.loadAsync(cfg.modelUrl),
-    loader.loadAsync(cfg.weapon.url),
-    loader.loadAsync(cfg.animUrls.idle),
-    loader.loadAsync(cfg.animUrls.move),
-    loader.loadAsync(cfg.animUrls.attack),
-    loader.loadAsync(cfg.animUrls.defeat),
-  ]);
-
+function buildRigInstance(
+  cfg: CharacterConfig,
+  model: THREE.Object3D,
+  wRaw: THREE.Object3D,
+  rawClips: Record<AnimName, THREE.AnimationClip>,
+  idlePhase = 0.5,
+  cloneWeaponMat = false,
+): LoadedKing {
   const root = new THREE.Group();
-  root.name = `king_${cfg.side}`;
+  root.name = `piece_${cfg.side}_${cfg.name.replace(/\s+/g, "_")}`;
 
-  const model = charGltf.scene;
   const rawBox = new THREE.Box3().setFromObject(model);
   const rawSize = new THREE.Vector3();
   rawBox.getSize(rawSize);
@@ -219,9 +245,10 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
   const scaledBox = new THREE.Box3().setFromObject(model);
   const center = new THREE.Vector3();
   scaledBox.getCenter(center);
+  const baseOffsetY = cfg.baseOffsetY ?? 0.08;
   model.position.x -= center.x;
   model.position.z -= center.z;
-  model.position.y += 0.08 - scaledBox.min.y;
+  model.position.y += baseOffsetY - scaledBox.min.y;
 
   const boneSet = new Set<string>();
   model.traverse((obj) => {
@@ -230,14 +257,6 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
       const m = obj as THREE.Mesh;
       m.castShadow = true;
       m.receiveShadow = true;
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      mats.forEach((mat) => {
-        if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
-          const sm = mat as THREE.MeshStandardMaterial;
-          sm.envMapIntensity = cfg.side === "white" ? 1.15 : 1.35;
-          sm.roughness = Math.min(0.95, Math.max(0.22, sm.roughness * 0.92));
-        }
-      });
     }
   });
   root.add(model);
@@ -245,10 +264,10 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
   // Bind animations
   const mixer = new THREE.AnimationMixer(model);
   const animMap: Record<AnimName, THREE.AnimationClip> = {
-    idle: normalizeTrackNames(idleG.animations[0], boneSet),
-    move: normalizeTrackNames(moveG.animations[0], boneSet),
-    attack: normalizeTrackNames(atkG.animations[0], boneSet),
-    defeat: normalizeTrackNames(defG.animations[0], boneSet),
+    idle: normalizeTrackNames(rawClips.idle, boneSet),
+    move: normalizeTrackNames(rawClips.move, boneSet),
+    attack: normalizeTrackNames(rawClips.attack, boneSet),
+    defeat: normalizeTrackNames(rawClips.defeat, boneSet),
   };
 
   const actions: Record<AnimName, THREE.AnimationAction> = {
@@ -292,7 +311,6 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
   weaponGroup.name = `weapon_${cfg.side}`;
 
   const wInner = new THREE.Group();
-  const wRaw = weaponGltf.scene;
   wInner.add(wRaw);
   const wBox = new THREE.Box3().setFromObject(wRaw);
   const wSize = new THREE.Vector3();
@@ -329,6 +347,11 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
       const m = obj as THREE.Mesh;
       m.castShadow = true;
       m.receiveShadow = true;
+      if (cloneWeaponMat) {
+        m.material = Array.isArray(m.material)
+          ? m.material.map((mt) => mt.clone())
+          : m.material.clone();
+      }
       const mats = Array.isArray(m.material) ? m.material : [m.material];
       mats.forEach((mat) => {
         if ((mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
@@ -659,11 +682,12 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
     updateWeaponGrip();
   };
 
-  play("idle", 0.5);
+  play("idle", idlePhase);
 
   const bVec = new THREE.Vector3();
   const tVec = new THREE.Vector3();
   const gVec = new THREE.Vector3();
+  const attackImpactTime = cfg.attackImpactTime ?? Math.min(attackEnd * 0.56, cfg.side === "white" ? 0.88 : 1.05);
 
   return {
     side: cfg.side,
@@ -677,6 +701,7 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
     bladeBase,
     bladeTip,
     headMarker,
+    attackImpactTime,
     get currentAnim() {
       return currentAnim;
     },
@@ -703,6 +728,143 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
     },
     isAttackComplete() {
       return currentAnim === "attack" && actions.attack.time >= attackEnd;
+    },
+  };
+}
+
+export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
+  const loader = createLoader();
+
+  const [charGltf, weaponGltf, idleG, moveG, atkG, defG] = await Promise.all([
+    loader.loadAsync(cfg.modelUrl),
+    loader.loadAsync(cfg.weapon.url),
+    loader.loadAsync(cfg.animUrls.idle),
+    loader.loadAsync(cfg.animUrls.move),
+    loader.loadAsync(cfg.animUrls.attack),
+    loader.loadAsync(cfg.animUrls.defeat),
+  ]);
+
+  prepareCharacterMaterials(charGltf.scene, cfg.side);
+  return buildRigInstance(
+    cfg,
+    charGltf.scene,
+    weaponGltf.scene,
+    {
+      idle: idleG.animations[0],
+      move: moveG.animations[0],
+      attack: atkG.animations[0],
+      defeat: defG.animations[0],
+    },
+    0.5,
+    false,
+  );
+}
+
+/**
+ * Shared mobile asset pool for the 8×8 chess board.
+ * Downloads each unique character (12), weapon (10), and animation (11) ONCE, then spawns
+ * duplicate pieces (e.g., 8 Pawns/side) via SkeletonUtils.clone() so all duplicate pieces
+ * share GPU BufferGeometries, Materials, and Textures (~33 MB total VRAM across 32 pieces).
+ */
+export function createRigPool(): RigPool {
+  const draco = new DRACOLoader();
+  draco.setDecoderPath("./draco/");
+  const loader = new GLTFLoader();
+  loader.setDRACOLoader(draco);
+
+  const charCache = new Map<string, GLTF>();
+  const weaponCache = new Map<string, GLTF>();
+  const animCache = new Map<string, THREE.AnimationClip>();
+
+  return {
+    async preload(configs, onProgress) {
+      const charTasks = new Map<string, "white" | "black">();
+      const weaponUrls = new Set<string>();
+      const animUrls = new Set<string>();
+
+      for (const c of configs) {
+        if (!charCache.has(c.modelUrl)) charTasks.set(c.modelUrl, c.side);
+        if (!weaponCache.has(c.weapon.url)) weaponUrls.add(c.weapon.url);
+        for (const a of Object.values(c.animUrls)) {
+          if (!animCache.has(a)) animUrls.add(a);
+        }
+      }
+
+      const queue: Array<{ label: string; run: () => Promise<void> }> = [];
+      for (const url of animUrls) {
+        queue.push({
+          label: "Loading animations…",
+          run: async () => {
+            const g = await loader.loadAsync(url);
+            animCache.set(url, g.animations[0]);
+          },
+        });
+      }
+      for (const url of weaponUrls) {
+        queue.push({
+          label: "Forging weapons…",
+          run: async () => {
+            const g = await loader.loadAsync(url);
+            weaponCache.set(url, g);
+          },
+        });
+      }
+      for (const [url, side] of charTasks.entries()) {
+        queue.push({
+          label: "Summoning champions…",
+          run: async () => {
+            const g = await loader.loadAsync(url);
+            prepareCharacterMaterials(g.scene, side);
+            charCache.set(url, g);
+          },
+        });
+      }
+
+      let done = 0;
+      const total = queue.length;
+      const concurrency = 4; // Friendly concurrency for Android Chrome Draco workers
+      let cursor = 0;
+
+      const worker = async () => {
+        while (cursor < queue.length) {
+          const item = queue[cursor++];
+          await item.run();
+          done++;
+          onProgress?.(done, total, item.label);
+        }
+      };
+
+      await Promise.all(Array.from({ length: Math.min(concurrency, total) }, worker));
+    },
+
+    spawn(cfg, idlePhase = 0.5) {
+      const charGltf = charCache.get(cfg.modelUrl);
+      const weaponGltf = weaponCache.get(cfg.weapon.url);
+      if (!charGltf) throw new Error(`Character not preloaded: ${cfg.modelUrl}`);
+      if (!weaponGltf) throw new Error(`Weapon not preloaded: ${cfg.weapon.url}`);
+
+      const rawClips: Record<AnimName, THREE.AnimationClip> = {
+        idle: animCache.get(cfg.animUrls.idle)!,
+        move: animCache.get(cfg.animUrls.move)!,
+        attack: animCache.get(cfg.animUrls.attack)!,
+        defeat: animCache.get(cfg.animUrls.defeat)!,
+      };
+      if (!rawClips.idle || !rawClips.move || !rawClips.attack || !rawClips.defeat) {
+        throw new Error(`Animation clip not preloaded for ${cfg.name}`);
+      }
+
+      // SkeletonUtils.clone clones the skeleton/bones while sharing BufferGeometry & Textures
+      const clonedModel = SkeletonUtils.clone(charGltf.scene);
+      const clonedWeapon = weaponGltf.scene.clone(true);
+
+      return buildRigInstance(cfg, clonedModel, clonedWeapon, rawClips, idlePhase, true);
+    },
+
+    dispose() {
+      draco.dispose();
+      charCache.clear();
+      weaponCache.clear();
+      animCache.clear();
     },
   };
 }

@@ -30,13 +30,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Cache OpenGame 3D assets
+      - name: Cache optimized OpenGame 3D assets
         uses: actions/cache@v4
         with:
           path: public/assets/opengame
-          key: opengame-assets-${{ hashFiles('scripts/fetch-assets.mjs') }}
+          key: opengame-opt-v2-${{ hashFiles('scripts/asset-manifest.mjs', 'scripts/fetch-assets.mjs', 'scripts/optimize-assets.mjs') }}
 
-      - name: Fetch 3D assets and Draco decoders
+      - name: Fetch and optimize 3D assets and Draco decoders
         run: npm run fetch-assets
 
       - name: Build production bundle

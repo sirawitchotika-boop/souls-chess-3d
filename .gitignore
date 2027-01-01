@@ -6,4 +6,6 @@ dist/
 public/assets/opengame/
 # Draco runtime decoders are copied from node_modules/three at build time
 public/draco/
+# Raw unoptimized downloads cached before gltf-transform optimization
+.cache/
 

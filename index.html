@@ -332,43 +332,129 @@
     }
 
     /* Checkmate / Draw Overlay */
+    /* Iconic Souls Full-Width Cinematic Banners (CHECK / PROMOTION / YOU DIED / VICTORY) */
+    .souls-banner {
+      position: absolute;
+      inset-inline: 0;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 6;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 1.05rem 1rem;
+      background: linear-gradient(
+        180deg,
+        rgba(5, 4, 8, 0) 0%,
+        rgba(5, 4, 8, 0.86) 22%,
+        rgba(5, 4, 8, 0.90) 78%,
+        rgba(5, 4, 8, 0) 100%
+      );
+      opacity: 0;
+      transition: opacity 260ms ease;
+    }
+    .souls-banner.show { opacity: 1; }
+    .souls-banner-text {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: clamp(22px, 6.8vw, 34px);
+      font-weight: 400;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      text-align: center;
+      text-indent: 0.24em;
+      color: #f3c46b;
+      text-shadow: 0 0 18px rgba(245, 165, 58, 0.55), 0 2px 10px rgba(0, 0, 0, 0.95);
+      transform: scaleX(0.96);
+      transition: transform 950ms cubic-bezier(0.16, 1, 0.3, 1), letter-spacing 950ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .souls-banner.show .souls-banner-text {
+      transform: scaleX(1.03);
+      letter-spacing: 0.32em;
+      text-indent: 0.32em;
+    }
+    .souls-banner.check .souls-banner-text {
+      color: #d9433b;
+      text-shadow: 0 0 22px rgba(217, 50, 42, 0.68), 0 2px 10px rgba(0, 0, 0, 0.98);
+    }
+    .souls-banner.promote .souls-banner-text {
+      color: #ffd984;
+      text-shadow: 0 0 24px rgba(255, 200, 96, 0.72), 0 2px 10px rgba(0, 0, 0, 0.98);
+    }
+    .souls-banner-sub {
+      margin: 0.22rem 0 0;
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: rgba(236, 224, 205, 0.82);
+    }
+
     .gameover-overlay {
       position: absolute;
       inset: 0;
       z-index: 7;
       display: none;
+      flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 1rem;
-      background: rgba(6, 5, 9, 0.72);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
+      background: radial-gradient(circle at 50% 50%, rgba(10, 7, 12, 0.52) 0%, rgba(4, 3, 7, 0.84) 100%);
+      backdrop-filter: blur(2.5px);
+      -webkit-backdrop-filter: blur(2.5px);
+      animation: soulsOverlayFade 520ms ease-out;
+    }
+    @keyframes soulsOverlayFade {
+      from { opacity: 0; }
+      to { opacity: 1; }
     }
     .gameover-overlay.active { display: flex; }
     .gameover-card {
-      width: min(100%, 310px);
-      padding: 1rem;
-      border-radius: 0.82rem;
-      border: 1px solid rgba(236, 178, 96, 0.52);
-      background: linear-gradient(180deg, #1b1722 0%, #100e15 100%);
+      width: 100%;
+      padding: 1.5rem 1rem 1.35rem;
+      background: linear-gradient(
+        180deg,
+        rgba(4, 3, 7, 0) 0%,
+        rgba(6, 5, 10, 0.92) 18%,
+        rgba(6, 5, 10, 0.95) 82%,
+        rgba(4, 3, 7, 0) 100%
+      );
       text-align: center;
       display: flex;
       flex-direction: column;
-      gap: 0.55rem;
-      box-shadow: 0 20px 44px rgba(0, 0, 0, 0.82);
+      align-items: center;
+      gap: 0.65rem;
     }
     .gameover-title {
       margin: 0;
-      font-size: 17px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: clamp(24px, 7.2vw, 36px);
+      font-weight: 400;
+      letter-spacing: 0.24em;
+      text-indent: 0.24em;
       text-transform: uppercase;
-      color: #ffcf82;
+      color: #f6cd76;
+      text-shadow: 0 0 26px rgba(246, 185, 72, 0.65), 0 3px 12px rgba(0, 0, 0, 0.95);
+      animation: soulsTitleSpread 1.1s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    @keyframes soulsTitleSpread {
+      from { opacity: 0; letter-spacing: 0.12em; transform: scale(0.95); }
+      to { opacity: 1; letter-spacing: 0.24em; transform: scale(1); }
+    }
+    .gameover-overlay.defeat .gameover-title {
+      color: #c8332b;
+      text-shadow: 0 0 28px rgba(196, 32, 24, 0.78), 0 3px 14px rgba(0, 0, 0, 0.98);
+    }
+    .gameover-overlay.draw .gameover-title {
+      color: #cfd4de;
+      text-shadow: 0 0 18px rgba(175, 190, 215, 0.45), 0 3px 12px rgba(0, 0, 0, 0.95);
     }
     .gameover-sub {
       margin: 0;
-      font-size: 12.5px;
+      font-size: 12px;
+      letter-spacing: 0.06em;
       color: var(--text-muted);
+      max-width: 280px;
     }
 
     /* Loading Overlay */
@@ -664,6 +750,12 @@
         <div class="duel-bottom">
           <span class="pill" id="duelCaption">Lualhati cleaves Zoltan</span>
         </div>
+      </div>
+
+      <!-- Souls Transient Cinematic Banner (CHECK / CHAMPION ASCENDED) -->
+      <div class="souls-banner" id="soulsBanner" aria-live="polite" aria-hidden="true">
+        <p class="souls-banner-text" id="soulsBannerText">CHECK</p>
+        <p class="souls-banner-sub" id="soulsBannerSub"></p>
       </div>
 
       <!-- Game Over Banner -->

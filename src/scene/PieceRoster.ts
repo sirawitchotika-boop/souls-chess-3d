@@ -44,29 +44,39 @@ export interface PieceSpec extends CharacterConfig {
 const ANIM = (name: string) => `./assets/opengame/anims/${name}.glb`;
 
 const CLAYMORE_CURVE = (clipT: number) => {
-  if (clipT < 0.68) return 1.70;
-  if (clipT < 1.10) return 2.35;
+  if (clipT < 0.68) return 1.58;
+  if (clipT < 1.12) return 2.35;
   return 1.72;
 };
 
 const SPIN_CLEAVE_CURVE = (clipT: number) => {
-  if (clipT < 0.26) return 1.72;
-  if (clipT < 0.68) return 1.95;
-  if (clipT < 0.84) return 1.58;
-  if (clipT < 1.26) return 2.20;
-  if (clipT < 1.38) return 1.20;
+  if (clipT < 0.30) return 1.72;
+  if (clipT < 0.78) return 1.98;
+  if (clipT < 1.24) return 2.28;
   return 1.68;
 };
 
-const HEAVY_CRUSH_CURVE = (clipT: number) => {
-  if (clipT < 0.55) return 1.48;
-  if (clipT < 0.95) return 2.25;
-  return 1.55;
+const GROUND_SLAM_CURVE = (clipT: number) => {
+  if (clipT < 0.92) return 1.55;
+  if (clipT < 1.48) return 2.55;
+  return 1.85;
+};
+
+const SMITE_CHANNEL_CURVE = (clipT: number) => {
+  if (clipT < 0.74) return 1.35;
+  if (clipT < 1.22) return 2.15;
+  return 1.65;
+};
+
+const LEAP_LUNGE_CURVE = (clipT: number) => {
+  if (clipT < 0.85) return 1.78;
+  if (clipT < 1.38) return 2.48;
+  return 1.78;
 };
 
 const FAST_STRIKE_CURVE = (clipT: number) => {
-  if (clipT < 0.40) return 1.65;
-  if (clipT < 0.80) return 2.20;
+  if (clipT < 0.42) return 1.65;
+  if (clipT < 0.86) return 2.24;
   return 1.65;
 };
 
@@ -108,6 +118,7 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
         defeat: ANIM("falling_back_death"),
       },
       attackSpeedCurve: CLAYMORE_CURVE,
+      attackImpactTime: 0.88,
       attackTrimEnd: 1.66,
     },
     q: {
@@ -142,11 +153,12 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       animUrls: {
         idle: ANIM("great_sword_idle"),
         move: ANIM("sword_and_shield_run"),
-        attack: ANIM("great_sword_slash"),
+        attack: ANIM("great_sword_spin_attack"),
         defeat: ANIM("falling_back_death"),
       },
-      attackSpeedCurve: CLAYMORE_CURVE,
-      attackTrimEnd: 1.66,
+      attackSpeedCurve: SPIN_CLEAVE_CURVE,
+      attackImpactTime: 1.08,
+      attackTrimEnd: 1.78,
     },
     r: {
       side: "white",
@@ -180,11 +192,12 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       animUrls: {
         idle: ANIM("great_sword_idle"),
         move: ANIM("sword_and_shield_run"),
-        attack: ANIM("heavy_weapon_swing"),
+        attack: ANIM("magic_2h_slam"),
         defeat: ANIM("standing_death"),
       },
-      attackSpeedCurve: HEAVY_CRUSH_CURVE,
-      attackTrimEnd: 1.62,
+      attackSpeedCurve: GROUND_SLAM_CURVE,
+      attackImpactTime: 1.28,
+      attackTrimEnd: 2.15,
     },
     b: {
       side: "white",
@@ -218,11 +231,12 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       animUrls: {
         idle: ANIM("sword_and_shield_idle"),
         move: ANIM("sword_and_shield_run"),
-        attack: ANIM("sword_and_shield_slash"),
+        attack: ANIM("magic_1h_upward"),
         defeat: ANIM("falling_back_death"),
       },
-      attackSpeedCurve: FAST_STRIKE_CURVE,
-      attackTrimEnd: 1.38,
+      attackSpeedCurve: SMITE_CHANNEL_CURVE,
+      attackImpactTime: 0.92,
+      attackTrimEnd: 1.72,
     },
     n: {
       side: "white",
@@ -256,11 +270,12 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       animUrls: {
         idle: ANIM("sword_and_shield_idle"),
         move: ANIM("sword_and_shield_run"),
-        attack: ANIM("sword_and_shield_slash"),
+        attack: ANIM("great_sword_jump_attack"),
         defeat: ANIM("falling_back_death"),
       },
-      attackSpeedCurve: FAST_STRIKE_CURVE,
-      attackTrimEnd: 1.38,
+      attackSpeedCurve: LEAP_LUNGE_CURVE,
+      attackImpactTime: 1.18,
+      attackTrimEnd: 1.88,
     },
     p: {
       side: "white",
@@ -298,7 +313,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
         defeat: ANIM("falling_back_death"),
       },
       attackSpeedCurve: FAST_STRIKE_CURVE,
-      attackTrimEnd: 1.36,
+      attackImpactTime: 0.80,
+      attackTrimEnd: 1.38,
     },
   },
 
@@ -335,11 +351,12 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       animUrls: {
         idle: ANIM("great_sword_idle"),
         move: ANIM("sword_and_shield_run"),
-        attack: ANIM("great_sword_spin_attack"),
+        attack: ANIM("great_sword_slash"),
         defeat: ANIM("standing_death"),
       },
-      attackSpeedCurve: SPIN_CLEAVE_CURVE,
-      attackTrimEnd: 1.80,
+      attackSpeedCurve: CLAYMORE_CURVE,
+      attackImpactTime: 0.88,
+      attackTrimEnd: 1.66,
     },
     q: {
       side: "black",
@@ -373,11 +390,12 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       animUrls: {
         idle: ANIM("sword_and_shield_idle"),
         move: ANIM("sword_and_shield_run"),
-        attack: ANIM("thrust_slash"),
+        attack: ANIM("great_sword_spin_attack"),
         defeat: ANIM("standing_death"),
       },
-      attackSpeedCurve: FAST_STRIKE_CURVE,
-      attackTrimEnd: 1.36,
+      attackSpeedCurve: SPIN_CLEAVE_CURVE,
+      attackImpactTime: 1.08,
+      attackTrimEnd: 1.78,
     },
     r: {
       side: "black",
@@ -411,11 +429,12 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       animUrls: {
         idle: ANIM("great_sword_idle"),
         move: ANIM("sword_and_shield_run"),
-        attack: ANIM("heavy_weapon_swing"),
+        attack: ANIM("magic_2h_slam"),
         defeat: ANIM("standing_death"),
       },
-      attackSpeedCurve: HEAVY_CRUSH_CURVE,
-      attackTrimEnd: 1.62,
+      attackSpeedCurve: GROUND_SLAM_CURVE,
+      attackImpactTime: 1.28,
+      attackTrimEnd: 2.15,
     },
     b: {
       side: "black",
@@ -449,11 +468,12 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       animUrls: {
         idle: ANIM("great_sword_idle"),
         move: ANIM("sword_and_shield_run"),
-        attack: ANIM("great_sword_slash"),
+        attack: ANIM("magic_1h_upward"),
         defeat: ANIM("standing_death"),
       },
-      attackSpeedCurve: CLAYMORE_CURVE,
-      attackTrimEnd: 1.66,
+      attackSpeedCurve: SMITE_CHANNEL_CURVE,
+      attackImpactTime: 0.92,
+      attackTrimEnd: 1.72,
     },
     n: {
       side: "black",
@@ -487,11 +507,12 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       animUrls: {
         idle: ANIM("great_sword_idle"),
         move: ANIM("sword_and_shield_run"),
-        attack: ANIM("great_sword_spin_attack"),
+        attack: ANIM("great_sword_jump_attack"),
         defeat: ANIM("standing_death"),
       },
-      attackSpeedCurve: SPIN_CLEAVE_CURVE,
-      attackTrimEnd: 1.80,
+      attackSpeedCurve: LEAP_LUNGE_CURVE,
+      attackImpactTime: 1.18,
+      attackTrimEnd: 1.88,
     },
     p: {
       side: "black",
@@ -529,7 +550,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
         defeat: ANIM("standing_death"),
       },
       attackSpeedCurve: FAST_STRIKE_CURVE,
-      attackTrimEnd: 1.38,
+      attackImpactTime: 0.74,
+      attackTrimEnd: 1.28,
     },
   },
 };

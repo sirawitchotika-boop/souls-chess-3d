@@ -849,7 +849,12 @@ async function boot() {
       (actionCamMode === "major" && (defender.type !== "p" || chess.inCheck() || chess.isCheckmate()));
     const useHeroRigs = useActionCam;
     const isHeavyCapture =
-      defender.type === "q" || defender.type === "r" || attacker.type === "q" || chess.isCheckmate();
+      attacker.type === "k" ||
+      attacker.type === "q" ||
+      attacker.type === "r" ||
+      defender.type === "q" ||
+      defender.type === "r" ||
+      chess.isCheckmate();
     const atkVoice = getPieceVoiceArchetype(attacker.side, attacker.type);
     const defVoice = getPieceVoiceArchetype(defender.side, defender.type);
 
@@ -882,11 +887,20 @@ async function boot() {
     duelCamPos.y = 2.05;
     const duelCamTarget = new THREE.Vector3(duelMid.x, 1.05, duelMid.z);
 
+    const classStrikeTitle: Record<PieceType, string> = {
+      k: "Execution Cleave",
+      q: "Whirlwind Cyclone",
+      r: "Seismic Ground Slam",
+      b: "Cathedral Smite",
+      n: "Sonic Charge",
+      p: "Steel Thrust",
+    };
+
     if (useActionCam) {
       boardCam.enabled = false;
       boardCam.cancelLerp();
       sound.setDuelIntensity(true);
-      duelKicker.textContent = move.color === "w" ? "Ashen Order Cleave" : "Abyssal Legion Strike";
+      duelKicker.textContent = classStrikeTitle[attacker.type];
       duelCaption.textContent = `${attacker.spec.symbol} ${attacker.spec.shortName} strikes ${defender.spec.symbol} ${defender.spec.shortName}`;
       duelHud.classList.add("active");
       stageTopHud.style.display = "none";
@@ -913,7 +927,7 @@ async function boot() {
         defenderHit = true;
         sound.playCaptureImpact(isHeavyCapture);
         sound.playDefeatVoice(defVoice);
-        vfx.triggerEpicImpact(defPos.x, 1.05, defPos.z, atkFaceYaw, isHeavyCapture);
+        vfx.triggerEpicImpact(defPos.x, 1.05, defPos.z, atkFaceYaw, isHeavyCapture, attacker.type);
         burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
         addCameraShake(isHeavyCapture ? 0.52 : 0.34);
       }
@@ -961,6 +975,7 @@ async function boot() {
             sound.playAttackVoice(atkVoice);
 
             vfx.resetCombat();
+            vfx.prepareStrike(attacker.type, defPos.x, defPos.z, atkFaceYaw);
             vfx.group.visible = true;
             activeDuelVfx = {
               side: attacker.side,
@@ -981,18 +996,21 @@ async function boot() {
           }
 
           const clipT = atkRig.getClipTime();
-          if (!defenderHit && (clipT >= atkRig.attackImpactTime || phaseT >= 0.55)) {
+          if (!defenderHit && (clipT >= atkRig.attackImpactTime || phaseT >= 0.95)) {
             defenderHit = true;
             defRig.play("defeat");
             sound.playCaptureImpact(isHeavyCapture);
             sound.playDefeatVoice(defVoice);
 
-            // Movie-grade impact burst: dynamic clash light, 3D crescent wave, lens flare, vortex, slow-mo & FOV punch
+            // Signature class-unique movie impact burst: Bishop Smite & Rook Seismic Crater anchor directly on defender tile
             const bladeLine = atkRig.getBladeWorldLine();
-            const hitX = (bladeLine.tip.x + defPos.x) * 0.5;
-            const hitY = Math.max(0.85, (bladeLine.base.y + bladeLine.tip.y) * 0.5);
-            const hitZ = (bladeLine.tip.z + defPos.z) * 0.5;
-            vfx.triggerEpicImpact(hitX, hitY, hitZ, atkFaceYaw, isHeavyCapture);
+            const isGroundTargeted = attacker.type === "b" || attacker.type === "r";
+            const hitX = isGroundTargeted ? defPos.x : (bladeLine.tip.x + defPos.x) * 0.5;
+            const hitY = isGroundTargeted
+              ? 1.05
+              : Math.max(0.85, (bladeLine.base.y + bladeLine.tip.y) * 0.5);
+            const hitZ = isGroundTargeted ? defPos.z : (bladeLine.tip.z + defPos.z) * 0.5;
+            vfx.triggerEpicImpact(hitX, hitY, hitZ, atkFaceYaw, isHeavyCapture, attacker.type);
             burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
             if (useActionCam) {
               triggerImpactFlash(attacker.side);
@@ -1012,8 +1030,8 @@ async function boot() {
           }
 
           const strikeDone = useActionCam
-            ? (atkRig.isAttackComplete() && postHitT >= 0.62) || phaseT >= 1.55
-            : (defenderHit && postHitT >= 0.36) || phaseT >= 0.85;
+            ? (atkRig.isAttackComplete() && postHitT >= 0.72) || phaseT >= 1.85
+            : (defenderHit && postHitT >= 0.38) || phaseT >= 1.05;
 
           if (strikeDone) {
             phase = "claim";

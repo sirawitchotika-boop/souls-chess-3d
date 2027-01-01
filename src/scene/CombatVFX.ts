@@ -3,6 +3,7 @@ import * as THREE from "three";
 export interface VFXHandle {
   group: THREE.Group;
   resetCombat: () => void;
+  triggerEpicImpact: (x: number, y: number, z: number, strikeYaw: number, heavy?: boolean) => void;
   update: (
     globalT: number,
     dt: number,
@@ -13,12 +14,13 @@ export interface VFXHandle {
     originX: number,
     originZ?: number,
     customImpactTime?: number,
+    cameraQuat?: THREE.Quaternion,
   ) => void;
 }
 
 const TRAIL_MAX_RINGS = 28;
-const TRAIL_LIFETIME = 0.21; // crisp, responsive slash persistence (seconds)
-const MAX_IMPACT_SPARKS = 44;
+const TRAIL_LIFETIME = 0.24; // slightly richer slash persistence for dramatic movie arcs
+const MAX_IMPACT_SPARKS = 84;
 
 interface TrailRing {
   base: THREE.Vector3;
@@ -252,6 +254,109 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
   shockMesh.visible = false;
   group.add(shockMesh);
 
+  // Secondary outer expanding arena energy wave (creates multi-ring movie shockwave depth)
+  const outerShockMat = shockMat.clone();
+  const outerShockMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), outerShockMat);
+  outerShockMesh.rotation.x = -Math.PI / 2;
+  outerShockMesh.position.y = 0.085;
+  outerShockMesh.visible = false;
+  group.add(outerShockMesh);
+
+  // 3D Expanding Crescent Slash Energy Wave (Elden Ring / FFXVI wide energy arc around the strike)
+  const crescentMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uCore: { value: new THREE.Color(isA ? "#fff7da" : "#eefcff") },
+      uInner: { value: new THREE.Color(isA ? "#ffae38" : "#5ac8ff") },
+      uOuter: { value: new THREE.Color(isA ? "#e03806" : "#5c36ee") },
+      uAlpha: { value: 0 },
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform vec3 uCore, uInner, uOuter;
+      uniform float uAlpha, uTime;
+      void main() {
+        if (uAlpha <= 0.002) discard;
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0 || r < 0.25) discard;
+        // Forward-facing crescent arc centered along +Y in plane UV
+        float ang = atan(p.x, p.y);
+        float arcMask = smoothstep(1.55, 0.25, abs(ang));
+        float innerCut = 0.44 + 0.26 * (1.0 - arcMask);
+        float band = smoothstep(innerCut, 0.84, r) * smoothstep(1.0, 0.86, r);
+        float hotEdge = smoothstep(0.76, 0.91, r) * smoothstep(1.0, 0.90, r) * arcMask;
+        float wave = 0.82 + 0.18 * sin(ang * 14.0 - uTime * 18.0);
+        float a = clamp((band * 0.85 + hotEdge * 1.1) * arcMask * wave * uAlpha, 0.0, 1.0);
+        if (a <= 0.003) discard;
+        vec3 col = mix(uOuter, uInner, clamp(band * 0.9, 0.0, 1.0));
+        col = mix(col, uCore, clamp(hotEdge * 1.1, 0.0, 1.0));
+        gl_FragColor = vec4(col * (1.25 + hotEdge * 0.95) * a, a);
+      }
+    `,
+  });
+  const crescentMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), crescentMat);
+  crescentMesh.visible = false;
+  crescentMesh.frustumCulled = false;
+  group.add(crescentMesh);
+
+  // Anamorphic Movie Impact Lens-Flare + Starburst (billboarded to camera right at Hit-Stop)
+  const flareMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uCore: { value: new THREE.Color("#ffffff") },
+      uTint: { value: new THREE.Color(isA ? "#ffb340" : "#60cbff") },
+      uAlpha: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform vec3 uCore, uTint;
+      uniform float uAlpha;
+      void main() {
+        if (uAlpha <= 0.002) discard;
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        float core = exp(-r * r * 14.0);
+        // Wide crisp horizontal anamorphic movie streak
+        float streak = exp(-abs(p.y) * 18.0) * exp(-abs(p.x) * 1.9);
+        // Subtle vertical & diagonal star spikes
+        float vert = exp(-abs(p.x) * 24.0) * exp(-abs(p.y) * 3.6) * 0.72;
+        float diag = exp(-abs(p.x * 0.7 - p.y * 0.7) * 20.0) * exp(-r * 3.2) * 0.52;
+        float intensity = clamp(core * 1.5 + streak * 1.25 + vert + diag, 0.0, 1.8);
+        float a = clamp(intensity * uAlpha, 0.0, 1.0);
+        if (a <= 0.003) discard;
+        vec3 col = mix(uTint, uCore, clamp(core * 1.1 + streak * 0.45, 0.0, 1.0));
+        gl_FragColor = vec4(col * (1.25 + core * 0.85) * a, a);
+      }
+    `,
+  });
+  const flareMesh = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 2.6), flareMat);
+  flareMesh.visible = false;
+  flareMesh.renderOrder = 20;
+  flareMesh.frustumCulled = false;
+  group.add(flareMesh);
+
+  // Dynamic Clash PointLight (blasts warriors' armor & surrounding stone tiles for 0.55s at impact!)
+  const clashLight = new THREE.PointLight(isA ? 0xffd68a : 0x76d0ff, 0, 12.5, 1.7);
+  clashLight.visible = false;
+  group.add(clashLight);
+
   const cCore = new THREE.Color(isA ? 0xffe49e : 0xb8f0ff);
   const cHot = new THREE.Color(isA ? 0xff8a24 : 0x58b8ff);
   const cDeep = new THREE.Color(isA ? 0xc82804 : 0x6238e6);
@@ -278,7 +383,12 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
   let lastClipT = -1;
   let impactTriggered = false;
   let shockAge = -1;
-  const shockDuration = isA ? 0.34 : 0.42;
+  const shockDuration = isA ? 0.62 : 0.68;
+  let epicAge = -1;
+  let epicHeavy = false;
+  const epicDuration = 0.68;
+  let epicOriginX = 0;
+  let epicOriginZ = 0;
 
   const spawnSpark = (
     x: number, y: number, z: number,
@@ -295,6 +405,53 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
     s.size = size;
   };
 
+  const triggerEpicImpact = (x: number, y: number, z: number, strikeYaw: number, heavy = false) => {
+    epicAge = 0;
+    epicHeavy = heavy;
+    epicOriginX = x;
+    epicOriginZ = z;
+    shockAge = 0;
+
+    shockMesh.position.set(x, 0.06, z);
+    outerShockMesh.position.set(x, 0.055, z);
+
+    // 3D Crescent Energy Slash tilted dramatically along the strike heading
+    crescentMesh.position.set(x, Math.max(0.75, y), z);
+    crescentMesh.rotation.set(-Math.PI * 0.36, strikeYaw, heavy ? 0.32 : -0.22);
+    crescentMesh.visible = true;
+
+    // Anamorphic movie flash right at contact point
+    flareMesh.position.set(x, Math.max(0.85, y), z);
+    flareMesh.visible = true;
+
+    // Dynamic armor-illuminating clash point light
+    clashLight.position.set(x, Math.max(1.05, y + 0.3), z);
+    clashLight.intensity = heavy ? 26 : 18;
+    clashLight.visible = true;
+
+    // 360-degree swirling ember/ash vortex around the clash zone
+    const vortexCount = heavy ? 34 : 24;
+    for (let i = 0; i < vortexCount; i++) {
+      sparkSeedCounter += 2.71;
+      const ang = (i / vortexCount) * Math.PI * 2 + rand(sparkSeedCounter) * 0.35;
+      const rad = 0.45 + rand(sparkSeedCounter + 1.3) * 0.95;
+      const tangentX = -Math.sin(ang);
+      const tangentZ = Math.cos(ang);
+      const swirlSpd = (heavy ? 2.6 : 1.9) + rand(sparkSeedCounter + 2.1) * 1.6;
+      const outSpd = 0.9 + rand(sparkSeedCounter + 3.4) * 1.4;
+      spawnSpark(
+        x + Math.cos(ang) * rad,
+        0.14 + rand(sparkSeedCounter + 4.7) * 0.65,
+        z + Math.sin(ang) * rad,
+        tangentX * swirlSpd + Math.cos(ang) * outSpd,
+        1.5 + rand(sparkSeedCounter + 5.9) * 2.6,
+        tangentZ * swirlSpd + Math.sin(ang) * outSpd,
+        0.38 + rand(sparkSeedCounter + 6.3) * 0.34,
+        (heavy ? 0.052 : 0.042) + rand(sparkSeedCounter + 7.1) * 0.036,
+      );
+    }
+  };
+
   const resetCombat = () => {
     trail.length = 0;
     ribGeo.setDrawRange(0, 0);
@@ -302,14 +459,21 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
     lastClipT = -1;
     impactTriggered = false;
     shockAge = -1;
+    epicAge = -1;
     shockMesh.visible = false;
+    outerShockMesh.visible = false;
+    crescentMesh.visible = false;
+    flareMesh.visible = false;
+    clashLight.intensity = 0;
+    clashLight.visible = false;
     for (let i = 0; i < sparks.length; i++) sparks[i].active = false;
   };
 
   return {
     group,
     resetCombat,
-    update(globalT, dt, animName, clipT, bladeBase, bladeTip, originX, originZ = 0, customImpactTime) {
+    triggerEpicImpact,
+    update(globalT, dt, animName, clipT, bladeBase, bladeTip, originX, originZ = 0, customImpactTime, cameraQuat) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       ptMat.uniforms.uViewportHeight.value = Math.max(320, window.innerHeight * dpr);
       ribMat.uniforms.uTime.value = globalT;
@@ -498,23 +662,92 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
         ribGeo.setDrawRange(0, 0);
       }
 
-      // Update ground shockwave expansion
+      // Update ground shockwave expansion + secondary outer wave
       if (shockAge >= 0) {
         if (stepDt > 0) shockAge += stepDt;
         const sp = shockAge / shockDuration;
         if (sp >= 1.0) {
           shockAge = -1;
           shockMesh.visible = false;
+          outerShockMesh.visible = false;
         } else {
           shockMesh.visible = true;
           const eased = 1.0 - Math.pow(1.0 - sp, 2.2);
-          const sc = 0.45 + eased * (isA ? 2.15 : 2.55);
+          const sc = 0.50 + eased * (epicHeavy ? 3.1 : 2.45);
           shockMesh.scale.set(sc, sc, 1);
           shockMat.uniforms.uTime.value = globalT;
-          shockMat.uniforms.uAlpha.value = smoothstep(0.0, 0.12, sp) * Math.pow(1.0 - sp, 1.55) * 0.82;
+          shockMat.uniforms.uAlpha.value = smoothstep(0.0, 0.10, sp) * Math.pow(1.0 - sp, 1.45) * 0.92;
+
+          // Slightly delayed wider secondary arena shockwave
+          const sp2 = Math.max(0, (shockAge - 0.05) / (shockDuration * 1.15));
+          if (sp2 > 0 && sp2 < 1.0) {
+            outerShockMesh.visible = true;
+            const eased2 = 1.0 - Math.pow(1.0 - sp2, 2.0);
+            const sc2 = 0.85 + eased2 * (epicHeavy ? 4.2 : 3.2);
+            outerShockMesh.scale.set(sc2, sc2, 1);
+            outerShockMat.uniforms.uTime.value = globalT * 1.25;
+            outerShockMat.uniforms.uAlpha.value = smoothstep(0.0, 0.14, sp2) * Math.pow(1.0 - sp2, 1.65) * 0.68;
+          } else {
+            outerShockMesh.visible = false;
+          }
         }
       } else {
         shockMesh.visible = false;
+        outerShockMesh.visible = false;
+      }
+
+      // Update movie-grade impact burst: dynamic clash light + 3D crescent wave + anamorphic flare
+      if (epicAge >= 0) {
+        if (stepDt > 0) epicAge += stepDt;
+        const ep = epicAge / epicDuration;
+        if (ep >= 1.0) {
+          epicAge = -1;
+          crescentMesh.visible = false;
+          flareMesh.visible = false;
+          clashLight.intensity = 0;
+          clashLight.visible = false;
+        } else {
+          // 1. Dynamic clash point-light flash
+          const lightFrac = Math.max(0, 1.0 - ep / 0.82);
+          clashLight.visible = lightFrac > 0.01;
+          clashLight.intensity = (epicHeavy ? 26 : 18) * lightFrac * lightFrac;
+
+          // 2. Expanding 3D crescent energy wave
+          crescentMesh.visible = true;
+          const ce = 1.0 - Math.pow(1.0 - ep, 2.3);
+          const cScale = 0.55 + ce * (epicHeavy ? 2.65 : 2.05);
+          crescentMesh.scale.set(cScale, cScale, 1);
+          crescentMat.uniforms.uTime.value = globalT;
+          crescentMat.uniforms.uAlpha.value = smoothstep(0.0, 0.08, ep) * Math.pow(1.0 - ep, 1.35) * 1.0;
+
+          // 3. Billboarded anamorphic horizontal lens-flare (peaks right during Hit-Stop!)
+          const fp = Math.min(1, ep / 0.62);
+          if (fp < 1.0) {
+            flareMesh.visible = true;
+            if (cameraQuat) flareMesh.quaternion.copy(cameraQuat);
+            const fScaleX = (epicHeavy ? 1.35 : 1.05) * (0.75 + fp * 0.85);
+            const fScaleY = (epicHeavy ? 1.15 : 0.90) * (1.0 - fp * 0.35);
+            flareMesh.scale.set(fScaleX, fScaleY, 1);
+            flareMat.uniforms.uAlpha.value = Math.pow(1.0 - fp, 1.7) * 0.95;
+          } else {
+            flareMesh.visible = false;
+          }
+
+          // Subtle swirl boost around impact center during early burst
+          if (stepDt > 0 && ep < 0.45) {
+            for (let i = 0; i < sparks.length; i++) {
+              const s = sparks[i];
+              if (!s.active) continue;
+              const dx = s.x - epicOriginX;
+              const dz = s.z - epicOriginZ;
+              const r = Math.hypot(dx, dz);
+              if (r > 0.15 && r < 2.4) {
+                s.vx += (-dz / r) * stepDt * 3.8;
+                s.vz += (dx / r) * stepDt * 3.8;
+              }
+            }
+          }
+        }
       }
 
       // Save blade state for next frame's velocity & curved subdivision

@@ -232,6 +232,26 @@
       z-index: 4;
       pointer-events: none;
     }
+    .impact-flash {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 260ms ease-out;
+    }
+    .impact-flash.white {
+      background:
+        radial-gradient(circle at 50% 48%, rgba(255, 240, 198, 0.34) 0%, rgba(245, 145, 42, 0.14) 38%, rgba(6, 4, 9, 0.56) 100%);
+    }
+    .impact-flash.black {
+      background:
+        radial-gradient(circle at 50% 48%, rgba(215, 246, 255, 0.34) 0%, rgba(74, 158, 255, 0.14) 38%, rgba(4, 6, 14, 0.58) 100%);
+    }
+    .impact-flash.flash {
+      opacity: 1;
+      transition: opacity 40ms ease-out;
+    }
     .stage-overlay-top { top: 0.45rem; }
     .stage-overlay-bottom { bottom: 0.45rem; }
 
@@ -831,6 +851,7 @@
     <main class="stage" id="stage" aria-label="3D Souls Chess Arena">
       <canvas id="glCanvas"></canvas>
       <div class="vignette"></div>
+      <div class="impact-flash" id="impactFlash" aria-hidden="true"></div>
 
       <div class="stage-overlay-top" id="stageTopHud">
         <span class="pill">

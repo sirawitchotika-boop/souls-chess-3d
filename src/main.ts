@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Chess, type Move, type PieceSymbol, type Square } from "chess.js";
-import { createBoardStage, squareToWorld, TILE_SIZE } from "./scene/BoardStage";
+import { createBoardStage, getBaseTopY, squareToWorld, TILE_SIZE } from "./scene/BoardStage";
 import { createRigPool, type LoadedKing } from "./scene/CharacterRig";
 import { createCombatVFX } from "./scene/CombatVFX";
 import { PIECE_ROSTER, type PieceSide, type PieceSpec, type PieceType } from "./scene/PieceRoster";
@@ -13,15 +13,15 @@ interface BoardPiece {
   side: PieceSide;
   type: PieceType;
   spec: PieceSpec;
-  rig: LoadedKing;
+  root: THREE.Group;
+  staticModel: THREE.Group;
+  baseGroup: THREE.Group;
   hitMesh: THREE.Mesh;
   square: Square;
-  idleGroup: number;
-  active: boolean;
 }
 
 interface ActiveAnim {
-  update: (dt: number, elapsedSec: number) => boolean; // returns true when finished
+  update: (dt: number, elapsedSec: number) => boolean;
   skip: () => void;
 }
 
@@ -31,6 +31,7 @@ const STARTING_COUNTS: Record<PieceSide, Record<PieceType, number>> = {
   black: { k: 1, q: 1, r: 2, b: 2, n: 2, p: 8 },
 };
 const CAPTURE_ORDER: PieceType[] = ["q", "r", "b", "n", "p"];
+const FILES = "abcdefgh";
 
 const qs = new URLSearchParams(location.search);
 const initialFen = qs.get("fen");
@@ -127,8 +128,88 @@ function smoothstep01(t: number): number {
 }
 
 function defaultFacing(side: PieceSide): number {
-  // OpenGame characters face +Z in model space: White advances toward -Z, Black toward +Z
   return side === "white" ? Math.PI : 0;
+}
+
+/**
+ * Compute all reachable squares and threatened White targets for an inspected enemy (Black) piece,
+ * even while it is currently White's turn to move.
+ */
+function computeEnemyRange(chess: Chess, sq: Square): { reach: Square[]; threat: Square[] } {
+  const piece = chess.get(sq);
+  if (!piece || piece.color !== "b") return { reach: [], threat: [] };
+
+  const f0 = sq.charCodeAt(0) - 97;
+  const r0 = parseInt(sq[1], 10) - 1; // 0..7 (rank 1..8)
+  const reach: Square[] = [];
+  const threat: Square[] = [];
+
+  const inB = (f: number, r: number) => f >= 0 && f < 8 && r >= 0 && r < 8;
+  const toSq = (f: number, r: number) => `${FILES[f]}${r + 1}` as Square;
+
+  const addSlide = (dirs: Array<[number, number]>) => {
+    for (const [df, dr] of dirs) {
+      let f = f0 + df;
+      let r = r0 + dr;
+      while (inB(f, r)) {
+        const tSq = toSq(f, r);
+        const occ = chess.get(tSq);
+        if (!occ) {
+          reach.push(tSq);
+        } else {
+          if (occ.color === "w") threat.push(tSq);
+          break;
+        }
+        f += df;
+        r += dr;
+      }
+    }
+  };
+
+  if (piece.type === "p") {
+    // Black pawns advance downward (rank - 1) and attack diagonally downward
+    if (inB(f0, r0 - 1) && !chess.get(toSq(f0, r0 - 1))) {
+      reach.push(toSq(f0, r0 - 1));
+      if (r0 === 6 && !chess.get(toSq(f0, r0 - 2))) {
+        reach.push(toSq(f0, r0 - 2));
+      }
+    }
+    for (const df of [-1, 1]) {
+      if (inB(f0 + df, r0 - 1)) {
+        const dSq = toSq(f0 + df, r0 - 1);
+        const occ = chess.get(dSq);
+        if (occ && occ.color === "w") threat.push(dSq);
+        else if (!occ) reach.push(dSq); // show diagonal threat zone too
+      }
+    }
+  } else if (piece.type === "n") {
+    for (const [df, dr] of [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]]) {
+      if (!inB(f0 + df, r0 + dr)) continue;
+      const tSq = toSq(f0 + df, r0 + dr);
+      const occ = chess.get(tSq);
+      if (!occ) reach.push(tSq);
+      else if (occ.color === "w") threat.push(tSq);
+    }
+  } else if (piece.type === "k") {
+    for (let df = -1; df <= 1; df++) {
+      for (let dr = -1; dr <= 1; dr++) {
+        if (!df && !dr) continue;
+        if (!inB(f0 + df, r0 + dr)) continue;
+        const tSq = toSq(f0 + df, r0 + dr);
+        const occ = chess.get(tSq);
+        if (!occ) reach.push(tSq);
+        else if (occ.color === "w") threat.push(tSq);
+      }
+    }
+  } else if (piece.type === "r") {
+    addSlide([[1,0],[-1,0],[0,1],[0,-1]]);
+  } else if (piece.type === "b") {
+    addSlide([[1,1],[1,-1],[-1,1],[-1,-1]]);
+  } else if (piece.type === "q") {
+    addSlide([[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]);
+  }
+
+  return { reach, threat };
 }
 
 async function boot() {
@@ -144,25 +225,26 @@ async function boot() {
   controls.maxPolarAngle = Math.PI * 0.455;
   controls.minPolarAngle = 0.14;
 
-  // Shared GPU-pooled hit collider geometry for intuitive piece tapping on narrow touchscreens
-  const hitGeo = new THREE.CylinderGeometry(0.45, 0.50, 1.55, 8);
+  // Shared hit collider geometry for intuitive tapping on narrow touchscreens
+  const hitGeo = new THREE.CylinderGeometry(0.46, 0.52, 1.60, 8);
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
 
-  // Combat VFX (1 sunlit ember pool + 1 abyssal blue pool, activated during capture duels)
+  // Combat VFX pools (activated only during capture duels)
   const vfxWhite = createCombatVFX("white");
   const vfxBlack = createCombatVFX("black");
   vfxWhite.group.visible = false;
   vfxBlack.group.visible = false;
   scene.add(vfxWhite.group, vfxBlack.group);
 
-  // Preload all 12 unique characters + 10 unique weapons + 11 animations ONCE
+  // Dual-LOD Asset Pool: startup loads ONLY tiny Board LODs (~1.3 MB) + animations and bakes 12 static meshes!
   const pool = createRigPool();
   const allSpecs: PieceSpec[] = [
     ...Object.values(PIECE_ROSTER.white),
     ...Object.values(PIECE_ROSTER.black),
   ];
+  const boardConfigs = allSpecs.map((s) => ({ ...s, baseOffsetY: getBaseTopY(s.piece) }));
 
-  await pool.preload(allSpecs, (loaded, total, label) => {
+  await pool.preloadBoard(boardConfigs, (loaded, total, label) => {
     const pct = Math.max(6, Math.round((loaded / Math.max(1, total)) * 100));
     loaderText.textContent = `${label} (${loaded}/${total})`;
     loaderFill.style.width = `${pct}%`;
@@ -182,6 +264,7 @@ async function boot() {
   let actionCamEnabled = true;
   let camPreset: CamPreset = "board";
   let selectedSquare: Square | null = null;
+  let inspectedEnemySquare: Square | null = null;
   let lastMove: { from: Square; to: Square; san: string; moveNum: number; side: "w" | "b" } | null = null;
   let pendingPromotion: { from: Square; to: Square } | null = null;
   let aiTimer: number | null = null;
@@ -197,18 +280,17 @@ async function boot() {
   let gameOverDismissed = false;
 
   const pieceGroup = new THREE.Group();
-  scene.add(pieceGroup);
+  const activeRigGroup = new THREE.Group();
+  scene.add(pieceGroup, activeRigGroup);
 
   const piecesBySquare = new Map<Square, BoardPiece>();
-  const extraAnimatedPieces = new Set<BoardPiece>(); // defeated pieces playing death anim
-  let spawnCounter = 0;
+  // Only 1-2 animated rigs exist at any moment (zero skinning on the other 30-32 resting pieces!)
+  const liveAnimatedRigs = new Set<LoadedKing>();
 
-  // Exact trig-based camera framing so all 8 files (A-H) + outer border fit cleanly on 360px portrait phones
   const getCamTargetPose = (preset: CamPreset): { pos: THREE.Vector3; target: THREE.Vector3 } => {
     const aspect = Math.max(0.42, camera.aspect || 0.65);
     const vHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
     const hHalf = vHalf * aspect;
-    // Account for perspective widening on the near White rank (z = +5.8m)
     const halfBoardWithMargin = 7.7;
 
     if (preset === "top") {
@@ -225,7 +307,6 @@ async function boot() {
         target: new THREE.Vector3(0, 0.25, 0.3),
       };
     }
-    // "board" default: dramatic elevated 3/4 view fitting all 8 files A-H cleanly
     const dist = Math.max(20.0, halfBoardWithMargin / hHalf + 3.4);
     return {
       pos: new THREE.Vector3(0, dist * 0.68, dist * 0.73),
@@ -253,54 +334,61 @@ async function boot() {
 
   const createBoardPiece = (side: PieceSide, type: PieceType, sq: Square): BoardPiece => {
     const spec = PIECE_ROSTER[side][type];
-    const idlePhase = ((spawnCounter * 0.37) % 2.1) + 0.15;
-    const rig = pool.spawn({ ...spec, baseOffsetY: 0.04 }, idlePhase);
-    const baseDisc = createPieceBase(side);
-    rig.root.add(baseDisc);
+    const baseOffsetY = getBaseTopY(type);
+    const root = new THREE.Group();
+    root.name = `board_${side}_${type}_${sq}`;
+
+    const staticModel = pool.spawnStaticBoardPiece({ ...spec, baseOffsetY });
+    const baseGroup = createPieceBase(side, type);
 
     const hitMesh = new THREE.Mesh(hitGeo, hitMat);
     hitMesh.position.y = 0.85;
     hitMesh.userData.square = sq;
-    rig.root.add(hitMesh);
+
+    root.add(baseGroup, staticModel, hitMesh);
 
     const pos = squareToWorld(sq);
-    rig.root.position.set(pos.x, 0, pos.z);
-    rig.root.rotation.y = defaultFacing(side);
-    pieceGroup.add(rig.root);
+    root.position.set(pos.x, 0, pos.z);
+    root.rotation.y = defaultFacing(side);
+    pieceGroup.add(root);
 
-    const bp: BoardPiece = {
-      side,
-      type,
-      spec,
-      rig,
-      hitMesh,
-      square: sq,
-      idleGroup: spawnCounter % 3,
-      active: false,
-    };
-    spawnCounter++;
-    return bp;
+    return { side, type, spec, root, staticModel, baseGroup, hitMesh, square: sq };
   };
 
   const removeBoardPiece = (bp: BoardPiece) => {
-    pieceGroup.remove(bp.rig.root);
-    extraAnimatedPieces.delete(bp);
+    pieceGroup.remove(bp.root);
+  };
+
+  const clearAnimatedRigs = () => {
+    for (const rig of liveAnimatedRigs) {
+      activeRigGroup.remove(rig.root);
+    }
+    liveAnimatedRigs.clear();
+  };
+
+  const mountAnimatedRig = (bp: BoardPiece, preferHero: boolean): LoadedKing => {
+    const baseOffsetY = getBaseTopY(bp.type);
+    const rig = pool.spawnAnimated({ ...bp.spec, baseOffsetY }, preferHero, 0.5);
+    rig.root.add(createPieceBase(bp.side, bp.type));
+    rig.root.position.copy(bp.root.position);
+    rig.root.rotation.copy(bp.root.rotation);
+    bp.root.visible = false;
+    activeRigGroup.add(rig.root);
+    liveAnimatedRigs.add(rig);
+    return rig;
   };
 
   const syncAllPiecesFromChess = () => {
-    // Clear existing pieces cleanly
+    clearAnimatedRigs();
     for (const bp of piecesBySquare.values()) removeBoardPiece(bp);
     piecesBySquare.clear();
-    for (const bp of Array.from(extraAnimatedPieces)) removeBoardPiece(bp);
-    extraAnimatedPieces.clear();
 
-    const files = "abcdefgh";
     const board = chess.board();
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
         const cell = board[r][c];
         if (!cell) continue;
-        const sq = `${files[c]}${8 - r}` as Square;
+        const sq = `${FILES[c]}${8 - r}` as Square;
         const side: PieceSide = cell.color === "w" ? "white" : "black";
         const type = cell.type as PieceType;
         piecesBySquare.set(sq, createBoardPiece(side, type, sq));
@@ -309,13 +397,12 @@ async function boot() {
   };
 
   const findKingSquare = (color: "w" | "b"): Square | null => {
-    const files = "abcdefgh";
     const board = chess.board();
     for (let r = 0; r < 8; r++) {
       for (let c = 0; c < 8; c++) {
         const cell = board[r][c];
         if (cell && cell.type === "k" && cell.color === color) {
-          return `${files[c]}${8 - r}` as Square;
+          return `${FILES[c]}${8 - r}` as Square;
         }
       }
     }
@@ -335,6 +422,15 @@ async function boot() {
         else legalQuiet.push(m.to);
       }
     }
+
+    let enemyReach: Square[] = [];
+    let enemyThreat: Square[] = [];
+    if (inspectedEnemySquare && !activeAnim && !chess.isGameOver()) {
+      const res = computeEnemyRange(chess, inspectedEnemySquare);
+      enemyReach = res.reach;
+      enemyThreat = res.threat;
+    }
+
     const checkSquare = chess.inCheck() ? findKingSquare(chess.turn()) : null;
     setHighlights({
       selected: selectedSquare,
@@ -343,6 +439,9 @@ async function boot() {
       lastFrom: lastMove?.from ?? null,
       lastTo: lastMove?.to ?? null,
       checkSquare,
+      enemySelected: inspectedEnemySquare,
+      enemyReach,
+      enemyThreat,
     });
   };
 
@@ -379,23 +478,30 @@ async function boot() {
       turnSub.textContent = `Move ${fullMove} · Ashen Order`;
     }
 
-    // Selected piece pill
+    // Selected piece OR inspected enemy piece pill
     if (selectedSquare) {
       const bp = piecesBySquare.get(selectedSquare);
       if (bp) {
-        pieceDot.className = "pill-dot" + (bp.side === "black" ? " abyss" : "");
-        const role = bp.spec.roleLabel.replace(/ [AB]$/, "");
-        selectedLabel.textContent = `${selectedSquare} · ${bp.spec.shortName} (${role})`;
-      } else {
         pieceDot.className = "pill-dot";
-        selectedLabel.textContent = "Tap a White warrior to move";
+        const role = bp.spec.roleLabel.replace(/ [AB]$/, "");
+        selectedLabel.textContent = `${selectedSquare} · ${bp.spec.symbol} ${bp.spec.shortName} (${role})`;
+      }
+    } else if (inspectedEnemySquare) {
+      const bp = piecesBySquare.get(inspectedEnemySquare);
+      if (bp) {
+        pieceDot.className = "pill-dot abyss";
+        const role = bp.spec.roleLabel.replace(/ [AB]$/, "");
+        const rng = computeEnemyRange(chess, inspectedEnemySquare);
+        const totalSq = rng.reach.length + rng.threat.length;
+        const threatTxt = rng.threat.length > 0 ? ` · ${rng.threat.length} threat` : "";
+        selectedLabel.textContent = `${inspectedEnemySquare} · ${bp.spec.symbol} ${role} · ${totalSq} sq${threatTxt}`;
       }
     } else if (inCheck && !isGameOver) {
       pieceDot.className = "pill-dot" + (chess.turn() === "b" ? " abyss" : "");
       selectedLabel.textContent = chess.turn() === "w" ? "Defend your King!" : "Black King in Check!";
     } else {
       pieceDot.className = "pill-dot";
-      selectedLabel.textContent = chess.turn() === "w" ? "Tap a White warrior to move" : "Abyssal Legion advancing…";
+      selectedLabel.textContent = chess.turn() === "w" ? "Tap White to move · Black to inspect" : "Abyssal Legion advancing…";
     }
 
     camStatePill.textContent = actionCamEnabled ? "Action-Cam: ON" : "Fast Mode";
@@ -403,7 +509,7 @@ async function boot() {
       ? `Last: ${lastMove.moveNum}${lastMove.side === "w" ? "." : "…"} ${lastMove.san}`
       : "Opening Position";
 
-    // Compute captured pieces & material advantage cleanly from live board
+    // Captured pieces & material advantage
     const current: Record<PieceSide, Record<PieceType, number>> = {
       white: { k: 0, q: 0, r: 0, b: 0, n: 0, p: 0 },
       black: { k: 0, q: 0, r: 0, b: 0, n: 0, p: 0 },
@@ -449,7 +555,6 @@ async function boot() {
 
     btnUndo.disabled = chess.history().length === 0 || Boolean(activeAnim);
 
-    // Game Over overlay
     if (isGameOver && !gameOverDismissed && !activeAnim) {
       gameoverOverlay.classList.add("active");
       if (chess.isCheckmate()) {
@@ -485,7 +590,9 @@ async function boot() {
   };
 
   /**
-   * Execute a validated chess.js Move and animate the 3D march or Action-Cam capture duel.
+   * Execute a validated chess.js Move:
+   * - Temporarily spawns animated rigged warrior(s) ONLY for the moving/dueling piece(s),
+   *   then restores ultra-light static non-skinned meshes when settled.
    */
   const playMove = (move: Move) => {
     const attacker = piecesBySquare.get(move.from);
@@ -495,7 +602,6 @@ async function boot() {
       return;
     }
 
-    // Determine captured square (handles en passant where victim sits behind move.to)
     let captureSq: Square | null = null;
     if (move.captured) {
       if (move.flags.includes("e")) {
@@ -507,8 +613,15 @@ async function boot() {
     }
     const defender = captureSq ? (piecesBySquare.get(captureSq) ?? null) : null;
 
-    // Handle castling partner rook
-    let castleRook: { bp: BoardPiece; from: Square; to: Square; startPos: THREE.Vector3; endPos: THREE.Vector3 } | null = null;
+    let castleRook: {
+      bp: BoardPiece;
+      rig: LoadedKing | null;
+      from: Square;
+      to: Square;
+      startPos: THREE.Vector3;
+      endPos: THREE.Vector3;
+    } | null = null;
+
     if (move.flags.includes("k") || move.flags.includes("q")) {
       const rank = move.color === "w" ? "1" : "8";
       const rFrom = (move.flags.includes("k") ? `h${rank}` : `a${rank}`) as Square;
@@ -517,6 +630,7 @@ async function boot() {
       if (rBp) {
         castleRook = {
           bp: rBp,
+          rig: null,
           from: rFrom,
           to: rTo,
           startPos: squareToWorld(rFrom),
@@ -525,11 +639,10 @@ async function boot() {
       }
     }
 
-    // Update logical map ownership immediately (defender kept alive in extraAnimatedPieces until death finishes)
+    // Update logical map ownership immediately
     piecesBySquare.delete(move.from);
     if (captureSq && defender) {
       piecesBySquare.delete(captureSq);
-      extraAnimatedPieces.add(defender);
     }
     if (castleRook) {
       piecesBySquare.delete(castleRook.from);
@@ -541,9 +654,6 @@ async function boot() {
     piecesBySquare.set(move.to, attacker);
     attacker.square = move.to;
     attacker.hitMesh.userData.square = move.to;
-    attacker.active = true;
-    if (castleRook) castleRook.bp.active = true;
-    if (defender) defender.active = true;
 
     const startPos = squareToWorld(move.from);
     const endPos = squareToWorld(move.to);
@@ -560,12 +670,12 @@ async function boot() {
       side: move.color,
     };
     selectedSquare = null;
+    inspectedEnemySquare = null;
 
     const finishMoveCommon = () => {
       stopDuelVisuals();
-      if (defender) {
-        removeBoardPiece(defender);
-      }
+      clearAnimatedRigs();
+      if (defender) removeBoardPiece(defender);
 
       // Apply pawn promotion swap if needed
       let finalPiece = attacker;
@@ -577,16 +687,14 @@ async function boot() {
         finalPiece = promoted;
       }
 
-      finalPiece.rig.root.position.set(endPos.x, 0, endPos.z);
-      finalPiece.rig.root.rotation.y = finalYaw;
-      finalPiece.rig.play("idle");
-      finalPiece.active = false;
+      finalPiece.root.position.set(endPos.x, 0, endPos.z);
+      finalPiece.root.rotation.y = finalYaw;
+      finalPiece.root.visible = true;
 
       if (castleRook) {
-        castleRook.bp.rig.root.position.set(castleRook.endPos.x, 0, castleRook.endPos.z);
-        castleRook.bp.rig.root.rotation.y = defaultFacing(castleRook.bp.side);
-        castleRook.bp.rig.play("idle");
-        castleRook.bp.active = false;
+        castleRook.bp.root.position.set(castleRook.endPos.x, 0, castleRook.endPos.z);
+        castleRook.bp.root.rotation.y = defaultFacing(castleRook.bp.side);
+        castleRook.bp.root.visible = true;
       }
 
       activeAnim = null;
@@ -597,13 +705,18 @@ async function boot() {
       }
     };
 
-    // === CASE 1: QUIET MOVE OR CASTLING ===
+    // === CASE 1: QUIET MOVE OR CASTLING (uses fast LOD rig for smooth 60 FPS march) ===
     if (!defender) {
-      const dur = Math.max(0.42, Math.min(0.88, 0.30 + dist * 0.085));
+      const atkRig = mountAnimatedRig(attacker, false);
+      if (castleRook) {
+        castleRook.rig = mountAnimatedRig(castleRook.bp, false);
+        castleRook.rig.play("move");
+      }
+
+      const dur = Math.max(0.42, Math.min(0.86, 0.30 + dist * 0.082));
       let elapsed = 0;
-      const startYaw = attacker.rig.root.rotation.y;
-      attacker.rig.play("move");
-      if (castleRook) castleRook.bp.rig.play("move");
+      const startYaw = atkRig.root.rotation.y;
+      atkRig.play("move");
 
       activeAnim = {
         update(dt) {
@@ -611,26 +724,26 @@ async function boot() {
           const p = Math.min(1, elapsed / dur);
           const e = smoothstep01(p);
           const arcY = isKnight ? Math.sin(p * Math.PI) * 1.15 : 0;
-          attacker.rig.root.position.set(
+          atkRig.root.position.set(
             THREE.MathUtils.lerp(startPos.x, endPos.x, e),
             arcY,
             THREE.MathUtils.lerp(startPos.z, endPos.z, e),
           );
-          attacker.rig.root.rotation.y = p < 0.82
+          atkRig.root.rotation.y = p < 0.82
             ? lerpAngle(startYaw, moveYaw, Math.min(1, p * 5.0))
             : lerpAngle(moveYaw, finalYaw, (p - 0.82) / 0.18);
 
-          if (castleRook) {
+          if (castleRook && castleRook.rig) {
             const ry = Math.atan2(
               castleRook.endPos.x - castleRook.startPos.x,
               castleRook.endPos.z - castleRook.startPos.z,
             );
-            castleRook.bp.rig.root.position.set(
+            castleRook.rig.root.position.set(
               THREE.MathUtils.lerp(castleRook.startPos.x, castleRook.endPos.x, e),
               0,
               THREE.MathUtils.lerp(castleRook.startPos.z, castleRook.endPos.z, e),
             );
-            castleRook.bp.rig.root.rotation.y = p < 0.82
+            castleRook.rig.root.rotation.y = p < 0.82
               ? ry
               : lerpAngle(ry, defaultFacing(castleRook.bp.side), (p - 0.82) / 0.18);
           }
@@ -649,7 +762,11 @@ async function boot() {
       return;
     }
 
-    // === CASE 2: CAPTURE MOVE (Action-Cam Duel OR Fast Mode) ===
+    // === CASE 2: CAPTURE DUEL (uses full PBR Hero rigs when Action-Cam is ON!) ===
+    const useHeroRigs = actionCamEnabled;
+    const atkRig = mountAnimatedRig(attacker, useHeroRigs);
+    const defRig = mountAnimatedRig(defender, useHeroRigs);
+
     const dirToDef = new THREE.Vector3().subVectors(endPos, startPos);
     const totalDist = Math.max(0.01, dirToDef.length());
     dirToDef.divideScalar(totalDist);
@@ -659,15 +776,14 @@ async function boot() {
     const defPos = squareToWorld(captureSq!);
     const atkFaceYaw = Math.atan2(defPos.x - strikePos.x, defPos.z - strikePos.z);
     const defFaceYaw = Math.atan2(strikePos.x - defPos.x, strikePos.z - defPos.z);
-    const defStartYaw = defender.rig.root.rotation.y;
+    const defStartYaw = defRig.root.rotation.y;
 
     const savedCamPos = camera.position.clone();
     const savedCamTarget = controls.target.clone();
 
-    // Compute dramatic side-3/4 Action-Cam framing centered on the duel
     const duelMid = new THREE.Vector3().addVectors(strikePos, defPos).multiplyScalar(0.5);
     const sidePerp = new THREE.Vector3(-dirToDef.z, 0, dirToDef.x);
-    if (sidePerp.z < 0) sidePerp.negate(); // prefer camera on viewer side of board
+    if (sidePerp.z < 0) sidePerp.negate();
     const duelCamPos = new THREE.Vector3()
       .copy(duelMid)
       .addScaledVector(sidePerp, 3.85)
@@ -679,7 +795,7 @@ async function boot() {
       controls.enabled = false;
       camLerpTarget = null;
       duelKicker.textContent = move.color === "w" ? "Ashen Order Cleave" : "Abyssal Legion Strike";
-      duelCaption.textContent = `${attacker.spec.shortName} strikes ${defender.spec.shortName}`;
+      duelCaption.textContent = `${attacker.spec.symbol} ${attacker.spec.shortName} strikes ${defender.spec.symbol} ${defender.spec.shortName}`;
       duelHud.classList.add("active");
       stageTopHud.style.display = "none";
       stageBottomHud.style.display = "none";
@@ -694,8 +810,8 @@ async function boot() {
     let phaseT = 0;
     let defenderHit = false;
     let postHitT = 0;
-    const startYaw = attacker.rig.root.rotation.y;
-    attacker.rig.play("move");
+    const startYaw = atkRig.root.rotation.y;
+    atkRig.play("move");
 
     const vfx = attacker.side === "white" ? vfxWhite : vfxBlack;
 
@@ -714,13 +830,13 @@ async function boot() {
           const p = Math.min(1, phaseT / approachDur);
           const e = smoothstep01(p);
           const arcY = isKnight ? Math.sin(p * Math.PI) * 1.1 : 0;
-          attacker.rig.root.position.set(
+          atkRig.root.position.set(
             THREE.MathUtils.lerp(startPos.x, strikePos.x, e),
             arcY,
             THREE.MathUtils.lerp(startPos.z, strikePos.z, e),
           );
-          attacker.rig.root.rotation.y = lerpAngle(startYaw, atkFaceYaw, Math.min(1, p * 3.5));
-          defender.rig.root.rotation.y = lerpAngle(defStartYaw, defFaceYaw, e);
+          atkRig.root.rotation.y = lerpAngle(startYaw, atkFaceYaw, Math.min(1, p * 3.5));
+          defRig.root.rotation.y = lerpAngle(defStartYaw, defFaceYaw, e);
 
           if (actionCamEnabled) {
             camera.position.lerp(duelCamPos, Math.min(1, dt * 6.5));
@@ -731,19 +847,19 @@ async function boot() {
           if (p >= 1) {
             phase = "strike";
             phaseT = 0;
-            attacker.rig.root.position.set(strikePos.x, 0, strikePos.z);
-            attacker.rig.root.rotation.y = atkFaceYaw;
-            defender.rig.root.rotation.y = defFaceYaw;
-            attacker.rig.play("attack");
+            atkRig.root.position.set(strikePos.x, 0, strikePos.z);
+            atkRig.root.rotation.y = atkFaceYaw;
+            defRig.root.rotation.y = defFaceYaw;
+            atkRig.play("attack");
 
             vfx.resetCombat();
             vfx.group.visible = true;
             activeDuelVfx = {
               side: attacker.side,
-              rig: attacker.rig,
+              rig: atkRig,
               originX: defPos.x,
               originZ: defPos.z,
-              impactTime: attacker.rig.attackImpactTime,
+              impactTime: atkRig.attackImpactTime,
             };
           }
           return false;
@@ -751,29 +867,27 @@ async function boot() {
 
         if (phase === "strike") {
           if (actionCamEnabled) {
-            // Subtle cinematic push-in during the cleave
             camera.position.lerp(duelCamPos, Math.min(1, dt * 6.0));
             controls.target.lerp(duelCamTarget, Math.min(1, dt * 6.5));
             camera.lookAt(controls.target);
           }
 
-          const clipT = attacker.rig.getClipTime();
-          if (!defenderHit && (clipT >= attacker.rig.attackImpactTime || phaseT >= 0.55)) {
+          const clipT = atkRig.getClipTime();
+          if (!defenderHit && (clipT >= atkRig.attackImpactTime || phaseT >= 0.55)) {
             defenderHit = true;
-            defender.rig.play("defeat");
+            defRig.play("defeat");
           }
 
           if (defenderHit) {
             postHitT += dt;
-            // After defender starts collapsing, gently sink them into the stone
             if (postHitT > 0.42) {
               const sink = Math.min(1, (postHitT - 0.42) / 0.36);
-              defender.rig.root.position.y = -sink * 1.45;
+              defRig.root.position.y = -sink * 1.45;
             }
           }
 
           const strikeDone = actionCamEnabled
-            ? (attacker.rig.isAttackComplete() && postHitT >= 0.62) || phaseT >= 1.55
+            ? (atkRig.isAttackComplete() && postHitT >= 0.62) || phaseT >= 1.55
             : (defenderHit && postHitT >= 0.36) || phaseT >= 0.85;
 
           if (strikeDone) {
@@ -781,21 +895,22 @@ async function boot() {
             phaseT = 0;
             activeDuelVfx = null;
             vfx.group.visible = false;
+            activeRigGroup.remove(defRig.root);
+            liveAnimatedRigs.delete(defRig);
             removeBoardPiece(defender);
-            attacker.rig.play("move");
+            atkRig.play("move");
           }
           return false;
         }
 
-        // phase === "claim": attacker steps onto the captured tile & camera glides back
         const p = Math.min(1, phaseT / claimDur);
         const e = smoothstep01(p);
-        attacker.rig.root.position.set(
+        atkRig.root.position.set(
           THREE.MathUtils.lerp(strikePos.x, endPos.x, e),
           0,
           THREE.MathUtils.lerp(strikePos.z, endPos.z, e),
         );
-        attacker.rig.root.rotation.y = lerpAngle(atkFaceYaw, finalYaw, e);
+        atkRig.root.rotation.y = lerpAngle(atkFaceYaw, finalYaw, e);
 
         if (actionCamEnabled) {
           camera.position.lerp(savedCamPos, Math.min(1, dt * 5.2));
@@ -821,7 +936,7 @@ async function boot() {
     aiThinking = true;
     updateHud();
 
-    const delayMs = aiDifficulty === "easy" ? 360 : aiDifficulty === "medium" ? 420 : 480;
+    const delayMs = aiDifficulty === "easy" ? 340 : aiDifficulty === "medium" ? 400 : 460;
     aiTimer = window.setTimeout(() => {
       aiTimer = null;
       if (chess.isGameOver() || chess.turn() !== "b") {
@@ -849,9 +964,10 @@ async function boot() {
   };
 
   const tryPlayerSquareTap = (sq: Square) => {
-    if (activeAnim || aiThinking || chess.isGameOver() || chess.turn() !== "w") return;
+    if (activeAnim || aiThinking || chess.isGameOver()) return;
 
-    if (selectedSquare) {
+    // 1. If White piece is selected and it's White's turn, check legal move/capture first
+    if (selectedSquare && chess.turn() === "w") {
       if (selectedSquare === sq) {
         selectedSquare = null;
         updateHud();
@@ -860,7 +976,6 @@ async function boot() {
       const legalFromSelected = chess.moves({ square: selectedSquare, verbose: true });
       const matching = legalFromSelected.filter((m) => m.to === sq);
       if (matching.length > 0) {
-        // Check if this is a pawn promotion
         if (matching.some((m) => m.promotion)) {
           pendingPromotion = { from: selectedSquare, to: sq };
           promoDialog.showModal();
@@ -874,13 +989,26 @@ async function boot() {
       }
     }
 
-    // Select a friendly White piece if present on tapped square
     const piece = chess.get(sq);
-    if (piece && piece.color === "w") {
+    // 2. Tap friendly White piece -> select it
+    if (piece && piece.color === "w" && chess.turn() === "w") {
       selectedSquare = sq;
-    } else {
-      selectedSquare = null;
+      inspectedEnemySquare = null;
+      updateHud();
+      return;
     }
+
+    // 3. Tap enemy Black piece -> toggle enemy movement & threat range inspection!
+    if (piece && piece.color === "b") {
+      selectedSquare = null;
+      inspectedEnemySquare = inspectedEnemySquare === sq ? null : sq;
+      updateHud();
+      return;
+    }
+
+    // 4. Tap empty non-legal square -> clear selection / inspection
+    selectedSquare = null;
+    inspectedEnemySquare = null;
     updateHud();
   };
 
@@ -898,7 +1026,7 @@ async function boot() {
     downY = e.clientY;
     downTime = performance.now();
     pointerMoved = false;
-    camLerpTarget = null; // User took manual orbit control
+    camLerpTarget = null;
   });
 
   canvas.addEventListener("pointermove", (e) => {
@@ -918,7 +1046,6 @@ async function boot() {
 
     raycaster.setFromCamera(pointerNdc, camera);
 
-    // Check piece hit-cylinders first so tapping tall warriors selects their exact square
     const hitMeshes: THREE.Object3D[] = [];
     for (const bp of piecesBySquare.values()) hitMeshes.push(bp.hitMesh);
     const pieceHits = raycaster.intersectObjects(hitMeshes, false);
@@ -937,7 +1064,7 @@ async function boot() {
     }
   });
 
-  // Promotion dialog handler (resets returnValue per Modern Web Guidance)
+  // Promotion dialog handler
   promoDialog.addEventListener("close", () => {
     const choice = promoDialog.returnValue as PieceSymbol | "";
     promoDialog.returnValue = "";
@@ -954,7 +1081,6 @@ async function boot() {
     }
   });
 
-  // New Game reset
   const startNewGame = () => {
     if (aiTimer !== null) {
       window.clearTimeout(aiTimer);
@@ -968,6 +1094,7 @@ async function boot() {
     stopDuelVisuals();
     chess.reset();
     selectedSquare = null;
+    inspectedEnemySquare = null;
     lastMove = null;
     gameOverDismissed = false;
     syncAllPiecesFromChess();
@@ -996,7 +1123,6 @@ async function boot() {
     gameoverOverlay.classList.remove("active");
   });
 
-  // Undo (pops back to player's turn cleanly)
   btnUndo.addEventListener("click", () => {
     if (activeAnim || chess.history().length === 0) return;
     if (aiTimer !== null) {
@@ -1007,11 +1133,11 @@ async function boot() {
     gameOverDismissed = false;
 
     const undone1 = chess.undo();
-    // If it was player's turn (so Black just moved), also undo White's move so it's White's turn again
     if (undone1 && undone1.color === "b" && chess.history().length > 0) {
       chess.undo();
     }
     selectedSquare = null;
+    inspectedEnemySquare = null;
     const hist = chess.history({ verbose: true });
     if (hist.length > 0) {
       const prev = hist[hist.length - 1];
@@ -1030,7 +1156,6 @@ async function boot() {
     showToast("Move undone");
   });
 
-  // Action-Cam toggle
   btnActionCam.addEventListener("click", () => {
     actionCamEnabled = !actionCamEnabled;
     btnActionCam.setAttribute("aria-pressed", String(actionCamEnabled));
@@ -1043,7 +1168,6 @@ async function boot() {
     activeAnim?.skip();
   });
 
-  // AI difficulty selector
   document.querySelectorAll<HTMLButtonElement>(".ai-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const level = btn.dataset.ai as AIDifficulty;
@@ -1061,16 +1185,19 @@ async function boot() {
     });
   });
 
-  // Camera presets
   document.querySelectorAll<HTMLButtonElement>("[data-cam]").forEach((btn) => {
     btn.addEventListener("click", () => {
       applyCameraPreset(btn.dataset.cam as CamPreset, false);
     });
   });
 
-  // Safe responsive sizing
   let vpW = 1;
   let vpH = 1;
+  let userHasOrbited = false;
+  controls.addEventListener("start", () => {
+    userHasOrbited = true;
+  });
+
   const resize = () => {
     const r = stageEl.getBoundingClientRect();
     const nw = Math.max(1, Math.floor(r.width));
@@ -1081,6 +1208,9 @@ async function boot() {
     renderer.setSize(nw, nh, false);
     camera.aspect = nw / nh;
     camera.updateProjectionMatrix();
+    if (!activeAnim && !userHasOrbited) {
+      applyCameraPreset(camPreset, true);
+    }
   };
   resize();
   if ("ResizeObserver" in window) {
@@ -1088,35 +1218,37 @@ async function boot() {
   }
   window.addEventListener("resize", resize);
 
-  // Spawn all 32 pieces and frame the board
+  // Spawn all 32 static posed board pieces immediately and start background Hero preloading
   syncAllPiecesFromChess();
   applyCameraPreset("board", true);
   updateHud();
   loaderEl.style.display = "none";
+  pool.preloadHeroesInBackground(boardConfigs);
 
-  // Expose lightweight debug hook for automated smoke verification
+  // Debug & perf telemetry hook
   (window as unknown as Record<string, unknown>).__soulsChess = {
     chess,
     tapSquare: tryPlayerSquareTap,
     skipDuel: () => activeAnim?.skip(),
     getPieceCount: () => piecesBySquare.size,
-    getSquareWorld: (sq: Square) => squareToWorld(sq),
+    getRenderInfo: () => ({
+      triangles: renderer.info.render.triangles,
+      calls: renderer.info.render.calls,
+      activeRigs: liveAnimatedRigs.size,
+      pixelRatio: renderer.getPixelRatio(),
+    }),
     tileSize: TILE_SIZE,
   };
 
-  // Main render loop with mobile-friendly staggered idle updates
   let lastNow = performance.now();
   let elapsedSec = 0;
-  let frameIdx = 0;
 
   const tick = (now: number) => {
     requestAnimationFrame(tick);
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
     elapsedSec += dt;
-    frameIdx++;
 
-    // Smooth camera preset transitions
     if (camLerpTarget && !activeAnim) {
       camera.position.lerp(camLerpTarget.pos, Math.min(1, dt * 6.0));
       controls.target.lerp(camLerpTarget.target, Math.min(1, dt * 6.0));
@@ -1131,26 +1263,15 @@ async function boot() {
       controls.update();
     }
 
-    // Active move / duel choreography
     if (activeAnim) {
       activeAnim.update(dt, elapsedSec);
     }
 
-    // Update 3D piece rigs: 60Hz for active/selected pieces, staggered 20Hz for resting pieces
-    const activeGroup = frameIdx % 3;
-    for (const bp of piecesBySquare.values()) {
-      const highPriority = bp.active || bp.square === selectedSquare;
-      if (highPriority) {
-        bp.rig.update(dt);
-      } else if (bp.idleGroup === activeGroup) {
-        bp.rig.update(dt * 3);
-      }
-    }
-    for (const bp of extraAnimatedPieces) {
-      bp.rig.update(dt);
+    // ONLY animate the 1-2 active marching/dueling rigs (ZERO bone updates on resting board pieces!)
+    for (const rig of liveAnimatedRigs) {
+      rig.update(dt);
     }
 
-    // Update live blade-synced Combat VFX during Action-Cam duels
     if (activeDuelVfx) {
       const vfx = activeDuelVfx.side === "white" ? vfxWhite : vfxBlack;
       const line = activeDuelVfx.rig.getBladeWorldLine();

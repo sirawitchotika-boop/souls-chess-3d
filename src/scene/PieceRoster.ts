@@ -2,6 +2,18 @@ import type { CharacterConfig } from "./CharacterRig";
 
 export type PieceType = "k" | "q" | "r" | "b" | "n" | "p";
 export type PieceSide = "white" | "black";
+export type VoiceGender = "m" | "f";
+export type StepWeight = "light" | "heavy" | "hoof";
+
+export function getPieceVoiceGender(piece: PieceType): VoiceGender {
+  return piece === "q" ? "f" : "m";
+}
+
+export function getPieceStepWeight(piece: PieceType): StepWeight {
+  if (piece === "r" || piece === "k") return "heavy";
+  if (piece === "n") return "hoof";
+  return "light";
+}
 
 export interface PieceSpec extends CharacterConfig {
   piece: PieceType;

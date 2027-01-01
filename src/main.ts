@@ -5,6 +5,7 @@ import { createMobileBoardCamera, type CamPreset } from "./scene/MobileBoardCame
 import { createRigPool, type LoadedKing } from "./scene/CharacterRig";
 import { createCombatVFX } from "./scene/CombatVFX";
 import { createBoardBurstVFX } from "./scene/BoardBurstVFX";
+import { createArenaEnv } from "./scene/ArenaEnv";
 import {
   getPieceStepWeight,
   getPieceVoiceArchetype,
@@ -269,6 +270,10 @@ function computeEnemyRange(chess: Chess, sq: Square): { reach: Square[]; threat:
 async function boot() {
   const stage = createBoardStage(canvas);
   const { renderer, scene, camera, tileMeshes, setHighlights, updateEffects, createPieceBase } = stage;
+
+  // Gothic cathedral ruins sanctuary around the board (non-interactive, outside ±7.4 pan area)
+  const arena = createArenaEnv();
+  scene.add(arena.group);
 
   // Shared hit collider geometry centered on base/torso (~1.10m) so tall warriors never block the tile behind them
   const hitGeo = new THREE.CylinderGeometry(0.42, 0.48, 1.10, 8);
@@ -1588,6 +1593,7 @@ async function boot() {
       activeRigs: liveAnimatedRigs.size,
       pixelRatio: renderer.getPixelRatio(),
     }),
+    getArenaInfo: () => arena.getInfo(),
     tileSize: TILE_SIZE,
   };
 
@@ -1670,6 +1676,7 @@ async function boot() {
       );
     }
 
+    arena.update(elapsedSec, dt, Math.max(320, vpH * renderer.getPixelRatio()));
     burstVfx.update(dt);
     updateEffects(elapsedSec);
 

@@ -8,6 +8,7 @@ export interface WeaponAttachConfig {
   url: string;
   targetLength: number;
   gripFractionFromMin: number; // 0 = bottom pommel, 1 = blade tip (where UPPER right hand grabs)
+  bladeBaseFrac?: number;      // Offset above grip along weapon length where glowing blade/head starts (default 0.14)
   handleScaleX?: number;       // Optional flat-thickness scale (X) so fingers wrap naturally
   handleScaleZ?: number;       // Optional guard/blade-width scale (Z)
   palmOffset?: number;         // Offset along palm interior normal into curled finger hollow (meters)
@@ -29,6 +30,8 @@ export interface CharacterConfig {
   targetHeight: number;
   weapon: WeaponAttachConfig;
   animUrls: Record<AnimName, string>;
+  attackSpeedCurve?: (clipTime: number) => number;
+  attackTrimEnd?: number;
 }
 
 export interface LoadedKing {
@@ -49,6 +52,8 @@ export interface LoadedKing {
   updateWeaponGrip: () => void;
   getBladeWorldLine: () => { base: THREE.Vector3; tip: THREE.Vector3 };
   getGripWorldCenter: () => THREE.Vector3;
+  getClipTime: () => number;
+  isAttackComplete: () => boolean;
 }
 
 interface FingerChain {
@@ -341,9 +346,9 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
     }
   });
 
-  // Live flame/trail markers along the blade/head
+  // Live flame/trail markers along the forged blade/head
   const bladeBase = new THREE.Object3D();
-  bladeBase.position.set(0, finalSize.y * 0.14, 0);
+  bladeBase.position.set(0, finalSize.y * (cfg.weapon.bladeBaseFrac ?? 0.14), 0);
   const bladeTip = new THREE.Object3D();
   bladeTip.position.set(0, finalSize.y * (1 - cfg.weapon.gripFractionFromMin) * 0.96, 0);
 
@@ -613,18 +618,40 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
     root.add(headMarker);
   }
 
+  const attackSpeedAt = cfg.attackSpeedCurve ?? (() => 1.65);
+  const attackEnd = Math.min(durations.attack, cfg.attackTrimEnd ?? durations.attack);
+
   const play = (name: AnimName, timeOverride?: number) => {
     const next = actions[name];
     const prev = actions[currentAnim];
-    if (name !== currentAnim || timeOverride !== undefined) {
-      if (prev && prev !== next) prev.stop();
-      next.reset();
-      next.enabled = true;
-      next.setEffectiveWeight(1);
-      next.play();
+    const shouldStart = name !== currentAnim || timeOverride !== undefined || name === "attack";
+    if (shouldStart) {
       if (timeOverride !== undefined) {
+        if (prev && prev !== next) prev.stop();
+        next.timeScale = name === "move" ? 0.72 : 1;
+        next.reset();
+        next.enabled = true;
+        next.setEffectiveWeight(1);
+        next.play();
         mixer.setTime(timeOverride);
       } else {
+        if (name === "attack") {
+          next.timeScale = attackSpeedAt(0);
+        } else if (name === "move") {
+          next.timeScale = 0.72;
+        } else {
+          next.timeScale = 1;
+        }
+        next.reset();
+        next.enabled = true;
+        next.setEffectiveWeight(1);
+        next.play();
+        if (prev && prev !== next && prev.isRunning()) {
+          const fadeDur = name === "attack" ? 0.065 : 0.14;
+          next.crossFadeFrom(prev, fadeDur, false);
+        } else if (prev && prev !== next) {
+          prev.stop();
+        }
         mixer.update(0);
       }
       currentAnim = name;
@@ -655,6 +682,9 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
     },
     play,
     update(dt: number) {
+      if (currentAnim === "attack") {
+        actions.attack.timeScale = attackSpeedAt(actions.attack.time);
+      }
       mixer.update(dt);
       updateWeaponGrip();
     },
@@ -667,6 +697,12 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
     getGripWorldCenter() {
       weaponGroup.getWorldPosition(gVec);
       return gVec.clone();
+    },
+    getClipTime() {
+      return actions[currentAnim].time;
+    },
+    isAttackComplete() {
+      return currentAnim === "attack" && actions.attack.time >= attackEnd;
     },
   };
 }

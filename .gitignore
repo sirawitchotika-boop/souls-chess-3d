@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+# OpenGame raw models stay out of public git history (fetched at build time)
+public/assets/opengame/
+# Draco runtime decoders are copied from node_modules/three at build time
+public/draco/
+

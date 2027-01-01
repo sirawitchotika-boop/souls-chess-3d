@@ -21,6 +21,7 @@ type CueKey =
   | "step_hoof"
   | "swing"
   | "capture"
+  | "capture_heavy"
   | "voice_atk_m1"
   | "voice_atk_m2"
   | "voice_hit_m1"
@@ -43,6 +44,7 @@ const SFX_KEYS: CueKey[] = [
   "step_hoof",
   "swing",
   "capture",
+  "capture_heavy",
   "voice_atk_m1",
   "voice_atk_m2",
   "voice_hit_m1",
@@ -66,6 +68,7 @@ const AUDIO_URLS: Record<CueKey, string> = {
   step_hoof: "./assets/audio/step_hoof.mp3",
   swing: "./assets/audio/swing.mp3",
   capture: "./assets/audio/capture.mp3",
+  capture_heavy: "./assets/audio/capture_heavy.mp3",
   voice_atk_m1: "./assets/audio/voice_atk_m1.mp3",
   voice_atk_m2: "./assets/audio/voice_atk_m2.mp3",
   voice_hit_m1: "./assets/audio/voice_hit_m1.mp3",
@@ -594,10 +597,11 @@ export function createSoundFX(): SoundController {
 
     playCaptureImpact(heavy = false) {
       vibrate(heavy ? [22, 28, 56] : [16, 24, 40]);
-      const vol = heavy ? 1.18 : 1.02;
-      const rateMin = heavy ? 0.88 : 0.95;
-      const rateMax = heavy ? 0.96 : 1.05;
-      if (!playBuffer("capture", vol, rateMin, rateMax)) {
+      const key: CueKey = heavy ? "capture_heavy" : "capture";
+      const vol = heavy ? 1.22 : 1.06;
+      const rateMin = heavy ? 0.93 : 0.96;
+      const rateMax = heavy ? 1.02 : 1.06;
+      if (!playBuffer(key, vol, rateMin, rateMax)) {
         playWarmFallback(420, 160, 0.24, 0.45);
       }
     },

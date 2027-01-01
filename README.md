@@ -4,19 +4,18 @@ A Dark Souls-inspired 3D Western Chess game built for mobile browsers with Three
 
 **Live Preview:** https://sirawitchotika-boop.github.io/souls-chess-3d/
 
-## Current Milestone — Phase 4B: Studio Foley, Warrior Voices & Audio Settings
-- **Real CC0 Studio Foley & Human Voices (`474 KB` total):** BigSoundBank footsteps (`light` boots, `heavy` golem/armor stomps, `hoof` knight leaps), warm rosewood board settle, meaty 4-layer melee cleaves + armor collapse, OpenGameArt real male/female attack grunts & defeat groans, Gothic Cathedral organ BGM, and optional soft cathedral wind
-- **Audio & Quick-Settings Sheet:** tapping the bottom-right Speaker button opens live sliders for **Music**, **SFX & Voices**, **Cathedral Wind** (default OFF), **Phone Haptics**, **Mute All**, **Test Clash**, and **Action-Cam** (`All` / `Major` / `Off`)
-- **Souls Combat Feel ("Juice"):** 72–95 ms hit-stop impact freeze-frames, trauma-damped camera shake, full-width serif `CHECK` / `CHAMPION ASCENDED` / `YOU DIED` / `VICTORY ACHIEVED` banners, landing dust puffs, and zero-skinning idle breathing + selected warrior hover lift
-- **Distinct 12-Piece Roster, Dual-LOD & Clamped Panning:** ~1.3 MB initial Board LOD load (`0` resting rigs), lazy full-PBR Hero duel models, enemy threat-range highlights, and clamped two-finger XZ panning with 1-tap `Board` recenter
+## Current Milestone — Phase 5: Mobile Gesture Camera, Seamless BGM & Movie-Grade Attack VFX
+- **Mobile-First Board Camera (`MobileBoardCamera.ts`):** 1-finger drag pans smoothly across the board with inertia & `±7.4` bounds, 2-finger pinch zooms, 2-finger twist rotates left/right, 2-finger vertical drag tilts elevation, and 1-tap `Board` / `Angle` / `Top` recenters cleanly
+- **Movie-Grade Epic Attack VFX:** dynamic clash `PointLight` illuminating armor & stone tiles, 3D expanding crescent energy slash wave, camera-billboarded anamorphic lens flare, double arena shockwave + 360° swirling ember vortex, Hit-Stop (`75–95 ms`), slow-motion impact ramp, FOV punch-in, and impact flash frame
+- **Seamless 68s Cathedral BGM & 3-Beat Slash Audio:** full-length Gothic organ & cello track with natural cadence fade + cathedral breath, sharp vs. heavy 3-beat melee cleaves (`capture.mp3` / `capture_heavy.mp3`), synced class footsteps, real human male/female warrior voices, and live Audio & Quick-Settings sheet (`All` / `Major` / `Off` Action-Cam)
+- **Distinct 12-Piece Roster & Dual-LOD Performance:** ~1.3 MB initial Board LOD load (`0` resting rigs), zero-skinning idle breathing + hover lift, lazy full-PBR Hero duel models, and enemy threat-range inspection
 
 ## Roadmap
 - [x] Phase 1: Hero King character showcase & GitHub Pages deployment
 - [x] Phase 2A–2D: Full 12-piece roster, Dual-LOD mobile FPS overhaul, clickable mobile HUD & playable 8×8 Souls Chess
-- [x] Phase 3: Clamped board panning, procedural haptics, and defeat ember / promotion burst VFX
-- [x] Phase 4A–4B: Real CC0 studio Foley, synced footsteps, male/female warrior voices, Gothic BGM, Audio & Quick-Settings sheet, hit-stop, shake & Souls banners
-- [ ] Phase 4C: Cathedral ruins arena (pillars, corner braziers, mist), one-tap Enemy Danger Zone, auto-save/resume & warrior codex
-- [ ] Phase 5: Movie-grade epic attack VFX (slow-mo impact flash, class elemental strikes, dynamic clash lighting & ground fissures)
+- [x] Phase 3–4B: Real CC0 studio Foley, synced footsteps, warrior voices, Audio & Quick-Settings sheet, hit-stop, shake & Souls banners
+- [x] Phase 5: Custom mobile gesture camera (1F Pan / 2F Twist+Tilt+Pinch), seamless 68s BGM, sharp/heavy 3-beat slashes & movie-grade attack VFX
+- [ ] Phase 6: Cathedral ruins arena (pillars, corner braziers, mist), one-tap Enemy Danger Zone, auto-save/resume & warrior codex
 
 ## Local Development
 

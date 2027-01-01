@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Chess, type Move, type PieceSymbol, type Square } from "chess.js";
 import { createBoardStage, getBaseTopY, squareToWorld, TILE_SIZE } from "./scene/BoardStage";
+import { createMobileBoardCamera, type CamPreset } from "./scene/MobileBoardCamera";
 import { createRigPool, type LoadedKing } from "./scene/CharacterRig";
 import { createCombatVFX } from "./scene/CombatVFX";
 import { createBoardBurstVFX } from "./scene/BoardBurstVFX";
@@ -16,7 +16,6 @@ import {
 import { chooseAIMove, type AIDifficulty } from "./game/ChessAI";
 import { createSoundFX } from "./audio/SoundFX";
 
-type CamPreset = "board" | "hero" | "top";
 type ActionCamMode = "all" | "major" | "off";
 
 const CAM_MODE_STORAGE_KEY = "souls_chess_cam_mode";
@@ -61,6 +60,7 @@ const initialFen = qs.get("fen");
 // DOM elements
 const stageEl = document.getElementById("stage")!;
 const canvas = document.getElementById("glCanvas") as HTMLCanvasElement;
+const impactFlashEl = document.getElementById("impactFlash")!;
 const loaderEl = document.getElementById("loader")!;
 const loaderText = document.getElementById("loaderText")!;
 const loaderFill = document.getElementById("loaderFill")!;
@@ -269,27 +269,23 @@ async function boot() {
   const stage = createBoardStage(canvas);
   const { renderer, scene, camera, tileMeshes, setHighlights, updateEffects, createPieceBase } = stage;
 
-  const controls = new OrbitControls(camera, canvas);
-  controls.enableDamping = true;
-  controls.dampingFactor = 0.08;
-  controls.enablePan = true;
-  controls.screenSpacePanning = false;
-  controls.panSpeed = 0.95;
-  controls.minDistance = 5.5;
-  controls.maxDistance = 52.0;
-  controls.maxPolarAngle = Math.PI * 0.455;
-  controls.minPolarAngle = 0.14;
-  controls.touches = {
-    ONE: THREE.TOUCH.ROTATE,
-    TWO: THREE.TOUCH.DOLLY_PAN,
-  };
-
   // Shared hit collider geometry for intuitive tapping on narrow touchscreens
   const hitGeo = new THREE.CylinderGeometry(0.46, 0.52, 1.60, 8);
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
 
-  // Procedural Souls audio + mobile haptics
+  // Procedural & CC0 Souls audio + mobile haptics
   const sound = createSoundFX();
+
+  // Custom mobile-first camera: 1-finger Pan, 2-finger Twist Rotate + Vertical Tilt + Pinch Zoom
+  const boardCam = createMobileBoardCamera({
+    camera,
+    domElement: canvas,
+    panLimit: 7.4,
+    minDist: 5.5,
+    maxDist: 46.0,
+    onTap: (x, y) => handleCanvasTap(x, y),
+    onGestureUnlock: () => sound.unlock(),
+  });
 
   // Combat VFX pools (activated only during capture duels) & event-driven defeat/promotion bursts
   const vfxWhite = createCombatVFX("white");
@@ -350,49 +346,12 @@ async function boot() {
   // Only 1-2 animated rigs exist at any moment (zero skinning on the other 30-32 resting pieces!)
   const liveAnimatedRigs = new Set<LoadedKing>();
 
-  const getCamTargetPose = (preset: CamPreset): { pos: THREE.Vector3; target: THREE.Vector3 } => {
-    const aspect = Math.max(0.42, camera.aspect || 0.65);
-    const vHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
-    const hHalf = vHalf * aspect;
-    const halfBoardWithMargin = 7.7;
-
-    if (preset === "top") {
-      const dist = Math.max(21.0, halfBoardWithMargin / hHalf + 1.2);
-      return {
-        pos: new THREE.Vector3(0, dist, 2.2),
-        target: new THREE.Vector3(0, 0, 0),
-      };
-    }
-    if (preset === "hero") {
-      const baseDist = Math.max(18.5, (halfBoardWithMargin * 1.06) / hHalf + 2.8);
-      return {
-        pos: new THREE.Vector3(baseDist * 0.42, baseDist * 0.48, baseDist * 0.77),
-        target: new THREE.Vector3(0, 0.25, 0.3),
-      };
-    }
-    const dist = Math.max(20.0, halfBoardWithMargin / hHalf + 3.4);
-    return {
-      pos: new THREE.Vector3(0, dist * 0.68, dist * 0.73),
-      target: new THREE.Vector3(0, 0, 0.45),
-    };
-  };
-
-  let camLerpTarget: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
-
   const applyCameraPreset = (preset: CamPreset, instant = false) => {
     camPreset = preset;
     document.querySelectorAll<HTMLButtonElement>("[data-cam]").forEach((b) => {
       b.setAttribute("aria-pressed", String(b.dataset.cam === preset));
     });
-    const pose = getCamTargetPose(preset);
-    if (instant) {
-      camLerpTarget = null;
-      camera.position.copy(pose.pos);
-      controls.target.copy(pose.target);
-      controls.update();
-    } else {
-      camLerpTarget = pose;
-    }
+    boardCam.applyPreset(preset, instant);
   };
 
   const createBoardPiece = (side: PieceSide, type: PieceType, sq: Square): BoardPiece => {
@@ -660,7 +619,7 @@ async function boot() {
     duelHud.classList.remove("active");
     stageTopHud.style.display = "flex";
     stageBottomHud.style.display = "flex";
-    controls.enabled = true;
+    boardCam.enabled = true;
   };
 
   /**
@@ -906,8 +865,10 @@ async function boot() {
     const defFaceYaw = Math.atan2(strikePos.x - defPos.x, strikePos.z - defPos.z);
     const defStartYaw = defRig.root.rotation.y;
 
+    const savedCamPose = boardCam.savePose();
     const savedCamPos = camera.position.clone();
-    const savedCamTarget = controls.target.clone();
+    const savedCamTarget = boardCam.target.clone();
+    const duelLookTarget = boardCam.target.clone();
 
     const duelMid = new THREE.Vector3().addVectors(strikePos, defPos).multiplyScalar(0.5);
     const sidePerp = new THREE.Vector3(-dirToDef.z, 0, dirToDef.x);
@@ -920,8 +881,8 @@ async function boot() {
     const duelCamTarget = new THREE.Vector3(duelMid.x, 1.05, duelMid.z);
 
     if (useActionCam) {
-      controls.enabled = false;
-      camLerpTarget = null;
+      boardCam.enabled = false;
+      boardCam.cancelLerp();
       sound.setDuelIntensity(true);
       duelKicker.textContent = move.color === "w" ? "Ashen Order Cleave" : "Abyssal Legion Strike";
       duelCaption.textContent = `${attacker.spec.symbol} ${attacker.spec.shortName} strikes ${defender.spec.symbol} ${defender.spec.shortName}`;
@@ -950,11 +911,12 @@ async function boot() {
         defenderHit = true;
         sound.playCaptureImpact(isHeavyCapture);
         sound.playDefeatVoice(defVoice);
+        vfx.triggerEpicImpact(defPos.x, 1.05, defPos.z, atkFaceYaw, isHeavyCapture);
         burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
         addCameraShake(isHeavyCapture ? 0.52 : 0.34);
       }
       if (useActionCam) {
-        camLerpTarget = { pos: savedCamPos, target: savedCamTarget };
+        boardCam.lerpToPose(savedCamPose);
       }
       finishMoveCommon(silent);
     };
@@ -982,8 +944,8 @@ async function boot() {
 
           if (useActionCam) {
             camera.position.lerp(duelCamPos, Math.min(1, dt * 6.5));
-            controls.target.lerp(duelCamTarget, Math.min(1, dt * 7.5));
-            camera.lookAt(controls.target);
+            duelLookTarget.lerp(duelCamTarget, Math.min(1, dt * 7.5));
+            camera.lookAt(duelLookTarget);
           }
 
           if (p >= 1) {
@@ -1012,8 +974,8 @@ async function boot() {
         if (phase === "strike") {
           if (useActionCam) {
             camera.position.lerp(duelCamPos, Math.min(1, dt * 6.0));
-            controls.target.lerp(duelCamTarget, Math.min(1, dt * 6.5));
-            camera.lookAt(controls.target);
+            duelLookTarget.lerp(duelCamTarget, Math.min(1, dt * 6.5));
+            camera.lookAt(duelLookTarget);
           }
 
           const clipT = atkRig.getClipTime();
@@ -1022,9 +984,21 @@ async function boot() {
             defRig.play("defeat");
             sound.playCaptureImpact(isHeavyCapture);
             sound.playDefeatVoice(defVoice);
+
+            // Movie-grade impact burst: dynamic clash light, 3D crescent wave, lens flare, vortex, slow-mo & FOV punch
+            const bladeLine = atkRig.getBladeWorldLine();
+            const hitX = (bladeLine.tip.x + defPos.x) * 0.5;
+            const hitY = Math.max(0.85, (bladeLine.base.y + bladeLine.tip.y) * 0.5);
+            const hitZ = (bladeLine.tip.z + defPos.z) * 0.5;
+            vfx.triggerEpicImpact(hitX, hitY, hitZ, atkFaceYaw, isHeavyCapture);
             burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
-            triggerHitStop(isHeavyCapture ? 0.095 : 0.072);
-            addCameraShake(isHeavyCapture ? 0.78 : 0.52);
+            if (useActionCam) {
+              triggerImpactFlash(attacker.side);
+              triggerSlowMo(isHeavyCapture ? 0.30 : 0.22);
+              punchCameraFov(isHeavyCapture ? 7.5 : 4.8);
+            }
+            triggerHitStop(isHeavyCapture ? 0.095 : 0.075);
+            addCameraShake(isHeavyCapture ? 0.80 : 0.54);
           }
 
           if (defenderHit) {
@@ -1063,8 +1037,8 @@ async function boot() {
 
         if (useActionCam) {
           camera.position.lerp(savedCamPos, Math.min(1, dt * 5.2));
-          controls.target.lerp(savedCamTarget, Math.min(1, dt * 5.2));
-          camera.lookAt(controls.target);
+          duelLookTarget.lerp(savedCamTarget, Math.min(1, dt * 5.2));
+          camera.lookAt(duelLookTarget);
         }
 
         if (p >= 1) {
@@ -1163,43 +1137,14 @@ async function boot() {
     updateHud();
   };
 
-  // Raycasting tap detection with drag/orbit/two-finger-pan disambiguation for Android touchscreens
+  // Raycasting tap detection invoked by MobileBoardCamera only on clean single taps (<10px, non-multitouch)
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
-  let downX = 0;
-  let downY = 0;
-  let downTime = 0;
-  let pointerMoved = false;
 
-  canvas.addEventListener("pointerdown", (e) => {
-    sound.unlock();
-    if (!e.isPrimary) {
-      // Multi-touch (pinch-zoom or two-finger board pan) must never trigger a stray square tap on lift
-      pointerMoved = true;
-      return;
-    }
-    downX = e.clientX;
-    downY = e.clientY;
-    downTime = performance.now();
-    pointerMoved = false;
-    camLerpTarget = null;
-  });
-
-  canvas.addEventListener("pointermove", (e) => {
-    if (!e.isPrimary) return;
-    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10) {
-      pointerMoved = true;
-    }
-  });
-
-  canvas.addEventListener("pointerup", (e) => {
-    sound.unlock();
-    if (!e.isPrimary) return;
-    if (pointerMoved || performance.now() - downTime > 480) return;
-
+  const handleCanvasTap = (clientX: number, clientY: number) => {
     const rect = canvas.getBoundingClientRect();
-    pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
     raycaster.setFromCamera(pointerNdc, camera);
 
@@ -1219,7 +1164,7 @@ async function boot() {
       const sq = tileHits[0].object.userData.square as Square | undefined;
       if (sq) tryPlayerSquareTap(sq);
     }
-  });
+  };
 
   // Promotion dialog handler
   promoDialog.addEventListener("close", () => {
@@ -1250,14 +1195,17 @@ async function boot() {
     }
     stopDuelVisuals();
     soulsBanner.classList.remove("show");
+    impactFlashEl.classList.remove("flash");
     hitStopTimer = 0;
+    slowMoTimer = 0;
+    fovPunch = 0;
     shakeTrauma = 0;
     chess.reset();
     selectedSquare = null;
     inspectedEnemySquare = null;
     lastMove = null;
     gameOverDismissed = false;
-    userHasOrbited = false;
+    boardCam.userHasMoved = false;
     syncAllPiecesFromChess();
     applyCameraPreset(camPreset, false);
     updateHud();
@@ -1467,17 +1415,13 @@ async function boot() {
 
   document.querySelectorAll<HTMLButtonElement>("[data-cam]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      userHasOrbited = false;
+      boardCam.userHasMoved = false;
       applyCameraPreset(btn.dataset.cam as CamPreset, false);
     });
   });
 
   let vpW = 1;
   let vpH = 1;
-  let userHasOrbited = false;
-  controls.addEventListener("start", () => {
-    userHasOrbited = true;
-  });
 
   const resize = () => {
     const r = stageEl.getBoundingClientRect();
@@ -1489,7 +1433,7 @@ async function boot() {
     renderer.setSize(nw, nh, false);
     camera.aspect = nw / nh;
     camera.updateProjectionMatrix();
-    if (!activeAnim && !userHasOrbited) {
+    if (!activeAnim && !boardCam.userHasMoved) {
       applyCameraPreset(camPreset, true);
     }
   };
@@ -1506,14 +1450,35 @@ async function boot() {
   loaderEl.style.display = "none";
   pool.preloadHeroesInBackground(boardConfigs);
 
-  const PAN_LIMIT = 7.4;
+  const baseFov = camera.fov;
   let hitStopTimer = 0;
+  let slowMoTimer = 0;
+  let slowMoDuration = 0.28;
+  let fovPunch = 0;
   let shakeTrauma = 0;
+  let impactFlashTimer: number | null = null;
+
   const triggerHitStop = (sec: number) => {
     hitStopTimer = Math.max(hitStopTimer, sec);
   };
+  const triggerSlowMo = (sec: number) => {
+    slowMoDuration = sec;
+    slowMoTimer = Math.max(slowMoTimer, sec);
+  };
+  const punchCameraFov = (deg: number) => {
+    fovPunch = Math.max(fovPunch, deg);
+  };
   const addCameraShake = (amount: number) => {
     shakeTrauma = Math.min(1, shakeTrauma + amount);
+  };
+  const triggerImpactFlash = (side: PieceSide) => {
+    impactFlashEl.className = `impact-flash ${side}`;
+    void impactFlashEl.offsetWidth;
+    impactFlashEl.classList.add("flash");
+    if (impactFlashTimer !== null) window.clearTimeout(impactFlashTimer);
+    impactFlashTimer = window.setTimeout(() => {
+      impactFlashEl.classList.remove("flash");
+    }, 90);
   };
 
   // Debug & perf telemetry hook
@@ -1522,20 +1487,10 @@ async function boot() {
     tapSquare: tryPlayerSquareTap,
     skipDuel: () => activeAnim?.skip(),
     getPieceCount: () => piecesBySquare.size,
-    getCameraState: () => ({
-      target: controls.target.toArray(),
-      position: camera.position.toArray(),
-      enablePan: controls.enablePan,
-      screenSpacePanning: controls.screenSpacePanning,
-      minDistance: controls.minDistance,
-    }),
-    panTargetForTest: (x: number, y: number, z: number) => {
-      camLerpTarget = null;
-      userHasOrbited = true;
-      controls.target.set(x, y, z);
-    },
+    getCameraState: () => boardCam.getState(),
+    panTargetForTest: (x: number, z: number) => boardCam.panTargetForTest(x, z),
     sound,
-    getJuiceState: () => ({ hitStopTimer, shakeTrauma }),
+    getJuiceState: () => ({ hitStopTimer, slowMoTimer, fovPunch, shakeTrauma }),
     getRenderInfo: () => ({
       triangles: renderer.info.render.triangles,
       calls: renderer.info.render.calls,
@@ -1554,45 +1509,30 @@ async function boot() {
     lastNow = now;
     elapsedSec += dt;
 
-    if (camLerpTarget && !activeAnim) {
-      camera.position.lerp(camLerpTarget.pos, Math.min(1, dt * 6.0));
-      controls.target.lerp(camLerpTarget.target, Math.min(1, dt * 6.0));
-      if (camera.position.distanceTo(camLerpTarget.pos) < 0.04 && controls.target.distanceTo(camLerpTarget.target) < 0.04) {
-        camera.position.copy(camLerpTarget.pos);
-        controls.target.copy(camLerpTarget.target);
-        camLerpTarget = null;
-      }
+    if (boardCam.enabled) {
+      boardCam.update(dt);
     }
 
-    if (controls.enabled) {
-      controls.update();
-      // Keep two-finger board panning bounded within the arena so edge files (A/H) can be centered without drifting away
-      const prevTx = controls.target.x;
-      const prevTy = controls.target.y;
-      const prevTz = controls.target.z;
-      const cx = THREE.MathUtils.clamp(prevTx, -PAN_LIMIT, PAN_LIMIT);
-      const cy = THREE.MathUtils.clamp(prevTy, 0.0, 1.5);
-      const cz = THREE.MathUtils.clamp(prevTz, -PAN_LIMIT, PAN_LIMIT);
-      if (cx !== prevTx || cy !== prevTy || cz !== prevTz) {
-        camera.position.x += cx - prevTx;
-        camera.position.y += cy - prevTy;
-        camera.position.z += cz - prevTz;
-        controls.target.set(cx, cy, cz);
-      }
-    }
-
-    // Brief Souls impact freeze-frame (hit-stop): pauses combatants on contact while sparks & shake explode
+    // Brief Souls impact freeze-frame (hit-stop) followed by dramatic action-movie slow-mo ramp
     const frozenByHitStop = hitStopTimer > 0;
     if (frozenByHitStop) {
       hitStopTimer = Math.max(0, hitStopTimer - dt);
     } else {
+      let animDt = dt;
+      if (slowMoTimer > 0) {
+        slowMoTimer = Math.max(0, slowMoTimer - dt);
+        const frac = 1 - slowMoTimer / Math.max(0.01, slowMoDuration);
+        const timeScale = 0.24 + 0.76 * (frac * frac);
+        animDt = dt * timeScale;
+      }
+
       if (activeAnim) {
-        activeAnim.update(dt, elapsedSec);
+        activeAnim.update(animDt, elapsedSec);
       }
 
       // ONLY animate the 1-2 active marching/dueling rigs (ZERO bone updates on resting board pieces!)
       for (const rig of liveAnimatedRigs) {
-        rig.update(dt);
+        rig.update(animDt);
       }
     }
 
@@ -1611,12 +1551,23 @@ async function boot() {
       }
     }
 
+    // Cinematic camera FOV punch-in springback on strike impact
+    if (fovPunch > 0.02 || Math.abs(camera.fov - baseFov) > 0.02) {
+      const targetFov = baseFov - fovPunch;
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 18.0);
+      fovPunch *= Math.pow(0.84, dt * 60);
+      if (fovPunch < 0.02) fovPunch = 0;
+      if (Math.abs(camera.fov - baseFov) < 0.02 && fovPunch === 0) camera.fov = baseFov;
+      camera.updateProjectionMatrix();
+    }
+
     if (activeDuelVfx) {
       const vfx = activeDuelVfx.side === "white" ? vfxWhite : vfxBlack;
       const line = activeDuelVfx.rig.getBladeWorldLine();
+      const vfxDt = slowMoTimer > 0 ? dt * 0.65 : dt;
       vfx.update(
         elapsedSec,
-        dt,
+        vfxDt,
         activeDuelVfx.rig.currentAnim,
         activeDuelVfx.rig.getClipTime(),
         line.base,
@@ -1624,13 +1575,14 @@ async function boot() {
         activeDuelVfx.originX,
         activeDuelVfx.originZ,
         activeDuelVfx.impactTime,
+        camera.quaternion,
       );
     }
 
     burstVfx.update(dt);
     updateEffects(elapsedSec);
 
-    // Trauma-damped camera shake applied purely around render so OrbitControls target/position never drift
+    // Trauma-damped camera shake applied purely around render so camera target/position never drift
     if (shakeTrauma > 0.002) {
       const inCloseDuel = duelHud.classList.contains("active");
       const mag = shakeTrauma * shakeTrauma * (inCloseDuel ? 0.24 : 0.34);

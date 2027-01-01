@@ -56,8 +56,14 @@ async function boot() {
       targetHeight: 1.88,
       weapon: {
         url: "./assets/weapons/claymore.glb",
-        targetLength: 1.56,
-        gripFractionFromMin: 0.19,
+        targetLength: 1.66,
+        gripFractionFromMin: 0.192,
+        handleScaleX: 0.54,
+        handleScaleZ: 0.64,
+        palmOffset: 0.032,
+        palmLerp: 0.72,
+        oneHandPitchRad: 0.26,
+        oneHandOutwardRad: 0.20,
         edgeSpinRad: 0,
         tintHex: 0xe2e6ee,
         metalness: 0.88,
@@ -67,7 +73,7 @@ async function boot() {
       },
       animUrls: {
         idle: "./assets/opengame/anims/great_sword_idle.glb",
-        move: "./assets/opengame/anims/brutal_walk.glb",
+        move: "./assets/opengame/anims/sword_and_shield_run.glb",
         attack: "./assets/opengame/anims/great_sword_slash.glb",
         defeat: "./assets/opengame/anims/falling_back_death.glb",
       },
@@ -79,8 +85,14 @@ async function boot() {
       targetHeight: 1.92,
       weapon: {
         url: "./assets/weapons/battle_axe.glb",
-        targetLength: 1.48,
-        gripFractionFromMin: 0.26,
+        targetLength: 1.54,
+        gripFractionFromMin: 0.31,
+        handleScaleX: 0.56,
+        handleScaleZ: 0.66,
+        palmOffset: 0.032,
+        palmLerp: 0.72,
+        oneHandPitchRad: 0.30,
+        oneHandOutwardRad: 0.28,
         edgeSpinRad: 0,
         tintHex: 0xb8c4d8,
         metalness: 0.86,
@@ -90,7 +102,7 @@ async function boot() {
       },
       animUrls: {
         idle: "./assets/opengame/anims/great_sword_idle.glb",
-        move: "./assets/opengame/anims/brutal_walk.glb",
+        move: "./assets/opengame/anims/sword_and_shield_run.glb",
         attack: "./assets/opengame/anims/great_sword_spin_attack.glb",
         defeat: "./assets/opengame/anims/standing_death.glb",
       },
@@ -230,17 +242,47 @@ async function boot() {
     el.style.display = "inline-flex";
   };
 
-  // Expose helper for deterministic multi-frame GIF capture in headless Chrome
+  // Expose helpers for deterministic multi-frame GIF & close-up grip capture in headless Chrome
+  let last = performance.now();
+  let globalT = frozenT ? animT : 0;
+  let frameCount = 0;
+
   (window as unknown as Record<string, unknown>).__SOULS_SEEK = (newMode: "white" | "black" | "compare", newAnim: AnimName, tSec: number, newCam?: "hero" | "board" | "top") => {
+    controls.minDistance = 2.0;
     applyMode(newMode);
     if (newCam) setCam(newCam);
+    globalT = tSec;
     applyAnim(newAnim, tSec);
     renderOnce(0);
   };
 
-  let last = performance.now();
-  let globalT = frozenT ? animT : 0;
-  let frameCount = 0;
+  (window as unknown as Record<string, unknown>).__SOULS_FOCUS_GRIP = (
+    newMode: "white" | "black",
+    newAnim: AnimName,
+    tSec: number,
+    dist = 0.95,
+    yawDeg = 24,
+    pitchDeg = 10,
+  ) => {
+    applyMode(newMode);
+    globalT = tSec;
+    applyAnim(newAnim, tSec);
+    const k = newMode === "white" ? kingA : kingB;
+    k.updateWeaponGrip();
+    scene.updateMatrixWorld(true);
+    const grip = k.getGripWorldCenter();
+    const yaw = (yawDeg * Math.PI) / 180;
+    const pitch = (pitchDeg * Math.PI) / 180;
+    controls.minDistance = 0.3;
+    controls.target.copy(grip);
+    camera.position.set(
+      grip.x + Math.sin(yaw) * Math.cos(pitch) * dist,
+      grip.y + Math.sin(pitch) * dist,
+      grip.z + Math.cos(yaw) * Math.cos(pitch) * dist,
+    );
+    controls.update();
+    renderOnce(0);
+  };
 
   function renderOnce(dt: number) {
     if (!frozenT && dt > 0) {

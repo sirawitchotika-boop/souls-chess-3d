@@ -3,8 +3,11 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { createStage } from "./scene/Stage";
 import { loadKing, type AnimName, type LoadedKing } from "./scene/CharacterRig";
 import { createCombatVFX } from "./scene/CombatVFX";
+import { PIECE_ROSTER, type PieceType } from "./scene/PieceRoster";
 
 const qs = new URLSearchParams(location.search);
+const rawPiece = (qs.get("piece") || "k").toLowerCase();
+const pPiece: PieceType = (["k", "q", "r", "b", "n", "p"].includes(rawPiece) ? rawPiece : "k") as PieceType;
 const pMode = qs.get("mode") || "white";
 const pAnim = (qs.get("anim") || "idle") as AnimName;
 const pT = qs.has("t") ? parseFloat(qs.get("t")!) : null;
@@ -47,85 +50,15 @@ async function boot() {
   controls.maxDistance = 12.0;
   controls.maxPolarAngle = Math.PI * 0.485;
 
-  // Load both real sculpted Soulslike Kings + motion-captured clips + CC0 weapons in parallel
+  const specA = PIECE_ROSTER.white[pPiece];
+  const specB = PIECE_ROSTER.black[pPiece];
+  badgeA.textContent = `${specA.symbol} ${specA.roleLabel.toUpperCase()} · ${specA.shortName.toUpperCase()}`;
+  badgeB.textContent = `${specB.symbol} ${specB.roleLabel.toUpperCase()} · ${specB.shortName.toUpperCase()}`;
+
+  // Load both sculpted Soulslike characters + motion-captured clips + CC0 weapons in parallel
   const [kingA, kingB] = await Promise.all([
-    loadKing({
-      side: "white",
-      name: "Roderic Montcada",
-      modelUrl: "./assets/opengame/king_white.glb",
-      targetHeight: 1.88,
-      weapon: {
-        url: "./assets/weapons/claymore.glb",
-        targetLength: 1.66,
-        gripFractionFromMin: 0.192,
-        bladeBaseFrac: 0.14,
-        handleScaleX: 0.54,
-        handleScaleZ: 0.64,
-        palmOffset: 0.032,
-        palmLerp: 0.72,
-        oneHandPitchRad: 0.26,
-        oneHandOutwardRad: 0.20,
-        edgeSpinRad: 0,
-        tintHex: 0xe2e6ee,
-        metalness: 0.88,
-        roughness: 0.22,
-        emissiveHex: 0x3b1804,
-        emissiveIntensity: 0.22,
-      },
-      animUrls: {
-        idle: "./assets/opengame/anims/great_sword_idle.glb",
-        move: "./assets/opengame/anims/sword_and_shield_run.glb",
-        attack: "./assets/opengame/anims/great_sword_slash.glb",
-        defeat: "./assets/opengame/anims/falling_back_death.glb",
-      },
-      // Snappy claymore rhythm: crisp coil -> explosive cleave (0.68..1.10s) -> athletic guard recovery (~0.91s total)
-      attackSpeedCurve: (clipT: number) => {
-        if (clipT < 0.68) return 1.70;
-        if (clipT < 1.10) return 2.35;
-        return 1.72;
-      },
-      attackTrimEnd: 1.66,
-    }),
-    loadKing({
-      side: "black",
-      name: "Istra of Caldera",
-      modelUrl: "./assets/opengame/king_black.glb",
-      targetHeight: 1.92,
-      weapon: {
-        url: "./assets/weapons/battle_axe.glb",
-        targetLength: 1.54,
-        gripFractionFromMin: 0.31,
-        bladeBaseFrac: 0.34,
-        handleScaleX: 0.56,
-        handleScaleZ: 0.66,
-        palmOffset: 0.032,
-        palmLerp: 0.72,
-        oneHandPitchRad: 0.30,
-        oneHandOutwardRad: 0.28,
-        edgeSpinRad: 0,
-        tintHex: 0xb8c4d8,
-        metalness: 0.86,
-        roughness: 0.26,
-        emissiveHex: 0x0d2f5e,
-        emissiveIntensity: 0.32,
-      },
-      animUrls: {
-        idle: "./assets/opengame/anims/great_sword_idle.glb",
-        move: "./assets/opengame/anims/sword_and_shield_run.glb",
-        attack: "./assets/opengame/anims/great_sword_spin_attack.glb",
-        defeat: "./assets/opengame/anims/standing_death.glb",
-      },
-      // Relentless 2-beat whirlwind + weighty ground slam (~1.01s total)
-      attackSpeedCurve: (clipT: number) => {
-        if (clipT < 0.26) return 1.72;
-        if (clipT < 0.68) return 1.95;
-        if (clipT < 0.84) return 1.58;
-        if (clipT < 1.26) return 2.20;
-        if (clipT < 1.38) return 1.20; // brief weighty settle as axe bites stone
-        return 1.68;
-      },
-      attackTrimEnd: 1.80,
-    }),
+    loadKing(specA),
+    loadKing(specB),
   ]);
 
   const vfxA = createCombatVFX("white");
@@ -174,12 +107,12 @@ async function boot() {
       kingB.root.position.set(0.92, 0, 0); kingB.root.rotation.y = -0.78;
       tileB.position.set(0.92, 0, 0);
       swatch.style.background = "linear-gradient(90deg,#f59536,#5cbfff)";
-      label.textContent = "Roderic vs Istra";
+      label.textContent = `${specA.shortName} vs ${specB.shortName}`;
     } else {
       kingA.root.position.set(0, 0, 0); kingA.root.rotation.y = 0.0; tileA.position.set(0, 0, 0);
       kingB.root.position.set(0, 0, 0); kingB.root.rotation.y = 0.0; tileB.position.set(0, 0, 0);
       swatch.style.background = m === "white" ? "#f59536" : "#5cbfff";
-      label.textContent = m === "white" ? "Roderic · King A" : "Istra · King B";
+      label.textContent = m === "white" ? `${specA.shortName} · ${specA.roleLabel}` : `${specB.shortName} · ${specB.roleLabel}`;
     }
     setCam(camPreset);
     vfxA.resetCombat();

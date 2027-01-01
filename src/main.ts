@@ -7,7 +7,7 @@ import { createCombatVFX } from "./scene/CombatVFX";
 import { createBoardBurstVFX } from "./scene/BoardBurstVFX";
 import {
   getPieceStepWeight,
-  getPieceVoiceGender,
+  getPieceVoiceArchetype,
   PIECE_ROSTER,
   type PieceSide,
   type PieceSpec,
@@ -269,8 +269,8 @@ async function boot() {
   const stage = createBoardStage(canvas);
   const { renderer, scene, camera, tileMeshes, setHighlights, updateEffects, createPieceBase } = stage;
 
-  // Shared hit collider geometry for intuitive tapping on narrow touchscreens
-  const hitGeo = new THREE.CylinderGeometry(0.46, 0.52, 1.60, 8);
+  // Shared hit collider geometry centered on base/torso (~1.10m) so tall warriors never block the tile behind them
+  const hitGeo = new THREE.CylinderGeometry(0.42, 0.48, 1.10, 8);
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
 
   // Procedural & CC0 Souls audio + mobile haptics
@@ -364,7 +364,7 @@ async function boot() {
     const baseGroup = createPieceBase(side, type);
 
     const hitMesh = new THREE.Mesh(hitGeo, hitMat);
-    hitMesh.position.y = 0.85;
+    hitMesh.position.y = 0.56;
     hitMesh.userData.square = sq;
 
     root.add(baseGroup, staticModel, hitMesh);
@@ -848,8 +848,8 @@ async function boot() {
     const useHeroRigs = useActionCam;
     const isHeavyCapture =
       defender.type === "q" || defender.type === "r" || attacker.type === "q" || chess.isCheckmate();
-    const atkVoice = getPieceVoiceGender(attacker.type);
-    const defVoice = getPieceVoiceGender(defender.type);
+    const atkVoice = getPieceVoiceArchetype(attacker.side, attacker.type);
+    const defVoice = getPieceVoiceArchetype(defender.side, defender.type);
 
     const atkRig = mountAnimatedRig(attacker, useHeroRigs);
     const defRig = mountAnimatedRig(defender, useHeroRigs);
@@ -1148,6 +1148,27 @@ async function boot() {
 
     raycaster.setFromCamera(pointerNdc, camera);
 
+    const tileHits = raycaster.intersectObjects(tileMeshes, false);
+    const hitTileSq =
+      tileHits.length > 0 ? (tileHits[0].object.userData.square as Square | undefined) : undefined;
+
+    // Smart tap priority: when a White piece is already selected, prioritize tapping
+    // a legal destination floor tile FIRST so standing warriors never block the tile behind them.
+    if (
+      hitTileSq &&
+      selectedSquare &&
+      !activeAnim &&
+      !aiThinking &&
+      chess.turn() === "w" &&
+      !chess.isGameOver()
+    ) {
+      const legalFromSelected = chess.moves({ square: selectedSquare, verbose: true });
+      if (legalFromSelected.some((m) => m.to === hitTileSq)) {
+        tryPlayerSquareTap(hitTileSq);
+        return;
+      }
+    }
+
     const hitMeshes: THREE.Object3D[] = [];
     for (const bp of piecesBySquare.values()) hitMeshes.push(bp.hitMesh);
     const pieceHits = raycaster.intersectObjects(hitMeshes, false);
@@ -1159,10 +1180,8 @@ async function boot() {
       }
     }
 
-    const tileHits = raycaster.intersectObjects(tileMeshes, false);
-    if (tileHits.length > 0) {
-      const sq = tileHits[0].object.userData.square as Square | undefined;
-      if (sq) tryPlayerSquareTap(sq);
+    if (hitTileSq) {
+      tryPlayerSquareTap(hitTileSq);
     }
   };
 
@@ -1485,6 +1504,19 @@ async function boot() {
   (window as unknown as Record<string, unknown>).__soulsChess = {
     chess,
     tapSquare: tryPlayerSquareTap,
+    tapCanvasClient: handleCanvasTap,
+    getSelectedSquare: () => selectedSquare,
+    getInspectedEnemySquare: () => inspectedEnemySquare,
+    projectSquareToClient: (sq: Square, yOffset = 0) => {
+      const world = squareToWorld(sq);
+      world.y = yOffset;
+      world.project(camera);
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: rect.left + (world.x * 0.5 + 0.5) * rect.width,
+        y: rect.top + (-world.y * 0.5 + 0.5) * rect.height,
+      };
+    },
     skipDuel: () => activeAnim?.skip(),
     getPieceCount: () => piecesBySquare.size,
     getCameraState: () => boardCam.getState(),

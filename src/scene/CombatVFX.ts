@@ -2,77 +2,99 @@ import * as THREE from "three";
 
 export interface VFXHandle {
   group: THREE.Group;
+  resetCombat: () => void;
   update: (
     globalT: number,
+    dt: number,
     animName: string,
-    animT: number,
+    clipT: number,
     bladeBase: THREE.Vector3,
     bladeTip: THREE.Vector3,
     originX: number,
   ) => void;
 }
 
-function makeSlashArcGeometry(radius: number, width: number, arcAngle: number): THREE.BufferGeometry {
-  const segs = 40;
-  const positions: number[] = [];
-  const uvs: number[] = [];
-  const indices: number[] = [];
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    const a = -arcAngle * 0.5 + t * arcAngle;
-    const rIn = radius - width * (0.2 + 0.8 * Math.sin(t * Math.PI));
-    const sa = Math.sin(a), ca = Math.cos(a);
-    positions.push(sa * rIn, 0, ca * rIn);
-    uvs.push(t, 0);
-    positions.push(sa * radius, 0, ca * radius);
-    uvs.push(t, 1);
-  }
-  for (let i = 0; i < segs; i++) {
-    const k = i * 2;
-    indices.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
+const TRAIL_MAX_RINGS = 28;
+const TRAIL_LIFETIME = 0.21; // crisp, responsive slash persistence (seconds)
+const MAX_IMPACT_SPARKS = 44;
+
+interface TrailRing {
+  base: THREE.Vector3;
+  tip: THREE.Vector3;
+  power: number;
+  age: number;
 }
 
-function makeSlashMaterial(innerHex: string, outerHex: string): THREE.ShaderMaterial {
+interface ImpactSpark {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  life: number;
+  size: number;
+}
+
+function makeRibbonMaterial(coreHex: string, innerHex: string, outerHex: string): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
     uniforms: {
+      uCore: { value: new THREE.Color(coreHex) },
       uInner: { value: new THREE.Color(innerHex) },
       uOuter: { value: new THREE.Color(outerHex) },
-      uAlpha: { value: 0 },
       uTime: { value: 0 },
     },
     vertexShader: `
+      attribute float aPower;
       varying vec2 vUv;
-      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+      varying float vPower;
+      void main() {
+        vUv = uv;
+        vPower = aPower;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
     `,
     fragmentShader: `
       varying vec2 vUv;
-      uniform vec3 uInner, uOuter;
-      uniform float uAlpha, uTime;
+      varying float vPower;
+      uniform vec3 uCore, uInner, uOuter;
+      uniform float uTime;
+
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
       float noise(vec2 p){
         vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
-        return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
+        return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y);
       }
+
       void main() {
-        float u = vUv.x, v = vUv.y;
-        float streak = noise(vec2(u * 14.0 - uTime * 7.0, v * 5.0));
-        float body = pow(smoothstep(0.0, 0.58, v) * smoothstep(1.0, 0.64, v), 1.25);
-        float edge = smoothstep(0.68, 0.94, v) * smoothstep(1.0, 0.90, v);
-        float fadeU = smoothstep(0.0, 0.25, u) * smoothstep(1.0, 0.52, u);
-        float a = clamp((0.35 + 0.9 * streak) * (body + edge * 1.4) * fadeU * uAlpha, 0.0, 1.0);
-        vec3 col = mix(uOuter, uInner, clamp(edge * 0.95 + streak * 0.35, 0.0, 1.0));
-        gl_FragColor = vec4(col * (1.1 + edge * 0.8) * a, a);
+        if (vPower <= 0.004) discard;
+        // u: 0 = oldest tail -> 1 = live leading blade edge
+        // v: 0 = blade base  -> 1 = blazing blade tip
+        float u = vUv.x;
+        float v = vUv.y;
+
+        float streak = noise(vec2(u * 9.0 - uTime * 11.0, v * 5.0));
+        float fine = noise(vec2(u * 20.0 - uTime * 16.0, v * 9.0));
+
+        // Tail fades cleanly to 0, leading edge peaks right behind the live blade
+        float along = pow(smoothstep(0.0, 0.82, u), 1.35) * smoothstep(1.0, 0.94, u * 0.99);
+        // Inner base feathers softly; outer edge forms a razor-hot arc
+        float across = smoothstep(0.0, 0.36, v) * smoothstep(1.0, 0.86, v);
+        float hotEdge = smoothstep(0.68, 0.96, v) * smoothstep(1.0, 0.92, v) * smoothstep(0.25, 0.95, u);
+
+        float energy = (0.42 + 0.65 * streak + 0.35 * fine) * across + hotEdge * 1.45;
+        float a = clamp(energy * along * vPower, 0.0, 1.0);
+        if (a <= 0.003) discard;
+
+        vec3 col = mix(uOuter, uInner, clamp(v * 0.85 + streak * 0.3, 0.0, 1.0));
+        col = mix(col, uCore, clamp(hotEdge * 0.9 + pow(u, 3.0) * v * 0.55, 0.0, 1.0));
+        gl_FragColor = vec4(col * (1.15 + hotEdge * 0.95) * a, a);
       }
     `,
   });
@@ -133,12 +155,17 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function windowEnvelope(t: number, tStart: number, tPeakIn: number, tPeakOut: number, tEnd: number): number {
+  if (t <= tStart || t >= tEnd) return 0;
+  return smoothstep(tStart, tPeakIn, t) * (1.0 - smoothstep(tPeakOut, tEnd, t));
+}
+
 export function createCombatVFX(side: "white" | "black"): VFXHandle {
   const isA = side === "white";
   const group = new THREE.Group();
 
-  // Dynamic particle cloud (32 weapon blade embers + 36 ambient crypt embers + 36 impact sparks)
-  const count = 104;
+  // Dynamic particle cloud (32 weapon blade embers + 36 ambient crypt embers + 44 live impact sparks)
+  const count = 32 + 36 + MAX_IMPACT_SPARKS;
   const positions = new Float32Array(count * 3);
   const colors = new Float32Array(count * 3);
   const sizes = new Float32Array(count);
@@ -155,21 +182,69 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
   points.frustumCulled = false;
   group.add(points);
 
-  // Slash Crescent & Ground Shockwave
-  const slashMat = makeSlashMaterial(isA ? "#ffe48c" : "#d0f2ff", isA ? "#ff4e08" : "#4478ff");
-  const slashMesh = new THREE.Mesh(makeSlashArcGeometry(1.48, 0.38, isA ? Math.PI * 0.95 : Math.PI * 1.45), slashMat);
-  slashMesh.visible = false;
-  group.add(slashMesh);
+  // Live 3D Blade-Swept Slash Ribbon (triangle strip driven directly by bladeBase -> bladeTip)
+  const maxVerts = TRAIL_MAX_RINGS * 2;
+  const ribPos = new Float32Array(maxVerts * 3);
+  const ribUv = new Float32Array(maxVerts * 2);
+  const ribPow = new Float32Array(maxVerts);
+  const ribIdx: number[] = [];
+  for (let i = 0; i < TRAIL_MAX_RINGS - 1; i++) {
+    const k = i * 2;
+    ribIdx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+  }
+  const ribGeo = new THREE.BufferGeometry();
+  ribGeo.setAttribute("position", new THREE.BufferAttribute(ribPos, 3));
+  ribGeo.setAttribute("uv", new THREE.BufferAttribute(ribUv, 2));
+  ribGeo.setAttribute("aPower", new THREE.BufferAttribute(ribPow, 1));
+  ribGeo.setIndex(ribIdx);
+  ribGeo.setDrawRange(0, 0);
 
-  const shockMat = new THREE.MeshBasicMaterial({
-    color: isA ? 0xff7a1e : 0x56b2ff,
+  const ribMat = makeRibbonMaterial(
+    isA ? "#fff5cf" : "#e8fbff",
+    isA ? "#ffaa33" : "#62c8ff",
+    isA ? "#d93604" : "#5638e8",
+  );
+  const ribbonMesh = new THREE.Mesh(ribGeo, ribMat);
+  ribbonMesh.frustumCulled = false;
+  group.add(ribbonMesh);
+
+  // Impact-synced feathered radial Ground Shockwave
+  const shockMat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0,
-    blending: THREE.AdditiveBlending,
     depthWrite: false,
+    blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
+    uniforms: {
+      uCore: { value: new THREE.Color(isA ? "#ffdf9e" : "#ccf4ff") },
+      uOuter: { value: new THREE.Color(isA ? "#ff5c12" : "#3c8cff") },
+      uAlpha: { value: 0 },
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform vec3 uCore, uOuter;
+      uniform float uAlpha, uTime;
+      void main() {
+        if (uAlpha <= 0.002) discard;
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r >= 1.0 || r <= 0.35) discard;
+        // Soft inner wake + bright expanding leading rim fading smoothly to 0 at r = 1.0
+        float ring = smoothstep(0.38, 0.84, r) * smoothstep(1.0, 0.88, r);
+        float rim = smoothstep(0.74, 0.89, r) * smoothstep(1.0, 0.90, r);
+        float ang = atan(p.y, p.x);
+        float ripple = 0.78 + 0.22 * sin(ang * 10.0 + uTime * 9.0);
+        float a = clamp((ring * 0.65 + rim * 0.95) * ripple * uAlpha, 0.0, 1.0);
+        vec3 col = mix(uOuter, uCore, clamp(rim * 0.9, 0.0, 1.0));
+        gl_FragColor = vec4(col * (1.1 + rim * 0.7) * a, a);
+      }
+    `,
   });
-  const shockMesh = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.72, 48), shockMat);
+  const shockMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), shockMat);
   shockMesh.rotation.x = -Math.PI / 2;
   shockMesh.position.y = 0.095;
   shockMesh.visible = false;
@@ -180,12 +255,267 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
   const cDeep = new THREE.Color(isA ? 0xc82804 : 0x6238e6);
   const cScratch = new THREE.Color();
 
+  // Trail ring history & live spark pool
+  const trail: TrailRing[] = [];
+  const sparks: ImpactSpark[] = Array.from({ length: MAX_IMPACT_SPARKS }, () => ({
+    active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, age: 0, life: 0.4, size: 0.04,
+  }));
+  let sparkCursor = 0;
+  let sparkSeedCounter = isA ? 11 : 97;
+
+  let hasPrevBlade = false;
+  const prevBase = new THREE.Vector3();
+  const prevTip = new THREE.Vector3();
+  const prevDir = new THREE.Vector3();
+  const curDir = new THREE.Vector3();
+  const subDir = new THREE.Vector3();
+  const subBase = new THREE.Vector3();
+  const subTip = new THREE.Vector3();
+  const tipVel = new THREE.Vector3();
+
+  let lastClipT = -1;
+  let impactTriggered = false;
+  let shockAge = -1;
+  const shockDuration = isA ? 0.34 : 0.42;
+
+  const spawnSpark = (
+    x: number, y: number, z: number,
+    vx: number, vy: number, vz: number,
+    life: number, size: number,
+  ) => {
+    const s = sparks[sparkCursor];
+    sparkCursor = (sparkCursor + 1) % MAX_IMPACT_SPARKS;
+    s.active = true;
+    s.x = x; s.y = y; s.z = z;
+    s.vx = vx; s.vy = vy; s.vz = vz;
+    s.age = 0;
+    s.life = life;
+    s.size = size;
+  };
+
+  const resetCombat = () => {
+    trail.length = 0;
+    ribGeo.setDrawRange(0, 0);
+    hasPrevBlade = false;
+    lastClipT = -1;
+    impactTriggered = false;
+    shockAge = -1;
+    shockMesh.visible = false;
+    for (let i = 0; i < sparks.length; i++) sparks[i].active = false;
+  };
+
   return {
     group,
-    update(globalT, animName, animT, bladeBase, bladeTip, originX) {
+    resetCombat,
+    update(globalT, dt, animName, clipT, bladeBase, bladeTip, originX) {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       ptMat.uniforms.uViewportHeight.value = Math.max(320, window.innerHeight * dpr);
+      ribMat.uniforms.uTime.value = globalT;
 
+      const stepDt = dt > 0 ? Math.min(0.05, dt) : 0;
+
+      // Detect fresh attack restart / rewind
+      if (animName === "attack" && lastClipT >= 0 && clipT < lastClipT - 0.15) {
+        resetCombat();
+      }
+
+      // Compute exact clip-synced active swing envelope based on measured mocap blade velocity profiles:
+      // - King A (great_sword_slash):       active cleave 0.70s..1.14s, impact peak at 0.88s
+      // - King B (great_sword_spin_attack): Beat 1 spin 0.24s..0.70s, Beat 2 heavy slam 0.84s..1.30s, slam peak at 1.18s
+      let swingGate = 0;
+      if (animName === "attack") {
+        if (isA) {
+          swingGate = windowEnvelope(clipT, 0.70, 0.78, 1.04, 1.14);
+        } else {
+          const beat1 = windowEnvelope(clipT, 0.24, 0.34, 0.60, 0.70);
+          const beat2 = windowEnvelope(clipT, 0.84, 0.94, 1.22, 1.30);
+          swingGate = Math.max(beat1 * 0.9, beat2);
+        }
+      }
+
+      // 1. Update 3D Blade-Swept Slash Ribbon (with arc-preserving subdivision for silky curves at any FPS)
+      if (stepDt > 0) {
+        for (let i = trail.length - 1; i >= 0; i--) {
+          trail[i].age += stepDt;
+          if (trail[i].age >= TRAIL_LIFETIME) {
+            trail.splice(i, 1);
+          }
+        }
+      }
+
+      let tipSpeed = 0;
+      if (hasPrevBlade && stepDt > 0) {
+        tipVel.subVectors(bladeTip, prevTip).divideScalar(stepDt);
+        tipSpeed = tipVel.length();
+      } else {
+        tipVel.set(0, 0, 0);
+      }
+
+      if (animName === "attack" && swingGate > 0.02) {
+        const speedBoost = hasPrevBlade ? smoothstep(2.0, 9.0, tipSpeed) : 1.0;
+        const ringPower = swingGate * (0.48 + 0.52 * speedBoost);
+
+        if (hasPrevBlade) {
+          const tipMove = bladeTip.distanceTo(prevTip);
+          if (tipMove > 0.015) {
+            prevDir.subVectors(prevTip, prevBase);
+            curDir.subVectors(bladeTip, bladeBase);
+            const prevLen = prevDir.length();
+            const curLen = curDir.length();
+            if (prevLen > 1e-5) prevDir.divideScalar(prevLen);
+            if (curLen > 1e-5) curDir.divideScalar(curLen);
+
+            const steps = Math.min(4, Math.max(1, Math.ceil(tipMove / 0.14)));
+            for (let s = 1; s <= steps; s++) {
+              const f = s / steps;
+              subBase.lerpVectors(prevBase, bladeBase, f);
+              subDir.lerpVectors(prevDir, curDir, f);
+              if (subDir.lengthSq() > 1e-6) subDir.normalize();
+              const len = prevLen + (curLen - prevLen) * f;
+              subTip.copy(subBase).addScaledVector(subDir, len);
+              // Slight tip extension (+8%) makes the leading energy arc read crisply on mobile screens
+              subTip.addScaledVector(subDir, len * 0.08);
+              trail.push({
+                base: subBase.clone(),
+                tip: subTip.clone(),
+                power: ringPower,
+                age: stepDt * (1 - f),
+              });
+            }
+          }
+        } else {
+          curDir.subVectors(bladeTip, bladeBase);
+          const len = curDir.length();
+          if (len > 1e-5) curDir.divideScalar(len);
+          trail.push({
+            base: bladeBase.clone(),
+            tip: bladeTip.clone().addScaledVector(curDir, len * 0.08),
+            power: ringPower,
+            age: 0,
+          });
+        }
+
+        while (trail.length > TRAIL_MAX_RINGS) {
+          trail.shift();
+        }
+
+        // Shed sparks off the moving blade during high-velocity cleave
+        if (stepDt > 0 && ringPower > 0.55) {
+          const emitCount = isA ? 2 : 2;
+          for (let e = 0; e < emitCount; e++) {
+            sparkSeedCounter += 1.37;
+            const along = 0.35 + rand(sparkSeedCounter) * 0.65;
+            const px = bladeBase.x + (bladeTip.x - bladeBase.x) * along;
+            const py = bladeBase.y + (bladeTip.y - bladeBase.y) * along;
+            const pz = bladeBase.z + (bladeTip.z - bladeBase.z) * along;
+            const spread = 1.4;
+            spawnSpark(
+              px, py, pz,
+              tipVel.x * 0.22 + (rand(sparkSeedCounter + 1.1) - 0.5) * spread,
+              Math.max(0.4, tipVel.y * 0.16 + 0.6 + rand(sparkSeedCounter + 2.3) * 1.4),
+              tipVel.z * 0.22 + (rand(sparkSeedCounter + 3.7) - 0.5) * spread,
+              0.24 + rand(sparkSeedCounter + 4.9) * 0.22,
+              0.032 + rand(sparkSeedCounter + 5.3) * 0.026,
+            );
+          }
+        }
+
+        // Trigger exact impact burst + ground shockwave at the measured strike peak
+        const impactTime = isA ? 0.88 : 1.18;
+        if (!impactTriggered && clipT >= impactTime) {
+          impactTriggered = true;
+          shockAge = 0;
+
+          // Center ground shockwave directly under the strike impact point
+          const impactX = isA ? originX + (bladeTip.x - originX) * 0.35 : bladeTip.x;
+          const impactZ = isA ? Math.max(0.18, bladeTip.z * 0.38) : bladeTip.z * 0.65;
+          shockMesh.position.set(impactX, 0.095, impactZ);
+
+          const burstCount = isA ? 22 : 26;
+          const bx = isA ? (bladeBase.x + bladeTip.x) * 0.55 : bladeTip.x;
+          const by = isA ? Math.max(0.45, (bladeBase.y + bladeTip.y) * 0.5) : Math.max(0.14, bladeTip.y);
+          const bz = isA ? (bladeBase.z + bladeTip.z) * 0.55 : bladeTip.z;
+
+          for (let b = 0; b < burstCount; b++) {
+            sparkSeedCounter += 2.13;
+            const az = rand(sparkSeedCounter + 0.7) * Math.PI * 2;
+            const spd = (isA ? 1.4 : 1.8) + rand(sparkSeedCounter + 1.9) * 2.6;
+            const up = (isA ? 0.9 : 1.6) + rand(sparkSeedCounter + 3.1) * 2.4;
+            spawnSpark(
+              bx + (rand(sparkSeedCounter + 4.3) - 0.5) * 0.14,
+              by + (rand(sparkSeedCounter + 5.1) - 0.5) * 0.10,
+              bz + (rand(sparkSeedCounter + 6.7) - 0.5) * 0.14,
+              Math.cos(az) * spd + tipVel.x * (isA ? 0.18 : 0.06),
+              up,
+              Math.sin(az) * spd + tipVel.z * (isA ? 0.18 : 0.06),
+              0.30 + rand(sparkSeedCounter + 7.9) * 0.28,
+              0.038 + rand(sparkSeedCounter + 8.3) * 0.034,
+            );
+          }
+        }
+      } else if (animName !== "attack") {
+        impactTriggered = false;
+      }
+
+      // Write ribbon buffer
+      const activeRings = trail.length;
+      if (activeRings >= 2) {
+        for (let i = 0; i < activeRings; i++) {
+          const r = trail[i];
+          const u = i / (activeRings - 1);
+          const lifeFrac = Math.max(0, 1.0 - r.age / TRAIL_LIFETIME);
+          const pwr = r.power * Math.pow(lifeFrac, 1.45);
+          const v0 = i * 2;
+          const v1 = v0 + 1;
+
+          ribPos[v0 * 3] = r.base.x;
+          ribPos[v0 * 3 + 1] = r.base.y;
+          ribPos[v0 * 3 + 2] = r.base.z;
+          ribUv[v0 * 2] = u;
+          ribUv[v0 * 2 + 1] = 0;
+          ribPow[v0] = pwr;
+
+          ribPos[v1 * 3] = r.tip.x;
+          ribPos[v1 * 3 + 1] = r.tip.y;
+          ribPos[v1 * 3 + 2] = r.tip.z;
+          ribUv[v1 * 2] = u;
+          ribUv[v1 * 2 + 1] = 1;
+          ribPow[v1] = pwr;
+        }
+        ribGeo.setDrawRange(0, (activeRings - 1) * 6);
+        ribGeo.attributes.position.needsUpdate = true;
+        ribGeo.attributes.uv.needsUpdate = true;
+        ribGeo.attributes.aPower.needsUpdate = true;
+      } else {
+        ribGeo.setDrawRange(0, 0);
+      }
+
+      // Update ground shockwave expansion
+      if (shockAge >= 0) {
+        if (stepDt > 0) shockAge += stepDt;
+        const sp = shockAge / shockDuration;
+        if (sp >= 1.0) {
+          shockAge = -1;
+          shockMesh.visible = false;
+        } else {
+          shockMesh.visible = true;
+          const eased = 1.0 - Math.pow(1.0 - sp, 2.2);
+          const sc = 0.45 + eased * (isA ? 2.15 : 2.55);
+          shockMesh.scale.set(sc, sc, 1);
+          shockMat.uniforms.uTime.value = globalT;
+          shockMat.uniforms.uAlpha.value = smoothstep(0.0, 0.12, sp) * Math.pow(1.0 - sp, 1.55) * 0.82;
+        }
+      } else {
+        shockMesh.visible = false;
+      }
+
+      // Save blade state for next frame's velocity & curved subdivision
+      prevBase.copy(bladeBase);
+      prevTip.copy(bladeTip);
+      hasPrevBlade = true;
+      lastClipT = animName === "attack" ? clipT : -1;
+
+      // 2. Populate Particle Cloud (blade embers + ambient crypt embers + live impact sparks)
       let idx = 0;
       const setPt = (x: number, y: number, z: number, c: THREE.Color, size: number, alpha: number) => {
         if (idx >= count) return;
@@ -200,14 +530,13 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
         idx++;
       };
 
-      // 1. Live blade embers: each particle's spawn seed is locked to its own lifecycle cycle
-      //    (Math.floor(rawLife)), so it only respawns when alpha === 0 (zero mid-flight teleports).
+      // 2a. Live blade embers: spawn seed locked to per-particle lifecycle cycle (zero mid-flight teleports)
       for (let i = 0; i < 32; i++) {
         const rate = 0.62 + rand(i * 4.3 + 1.1) * 0.52;
         const phase = rand(i * 8.1 + 2.7);
         const rawLife = globalT * rate + phase;
         const cycle = Math.floor(rawLife);
-        const life = rawLife - cycle; // smooth [0, 1)
+        const life = rawLife - cycle;
         const seed = i * 37.7 + cycle * 19.3;
 
         const along = 0.06 + rand(seed + 1.3) * 0.90;
@@ -230,17 +559,14 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
           (rand(seed + 9.5) - 0.5) * 0.038 +
           Math.cos(life * turbFreq2 + ph2) * swayAmp;
 
-        // Smooth ease-in from 0 and ease-out to exact 0 before respawn
         const fadeIn = smoothstep(0.0, 0.16, life);
         const fadeOut = 1.0 - smoothstep(0.45, 1.0, life);
         const shimmer = 0.86 + 0.14 * Math.sin(globalT * (7.0 + rand(seed + 10.1) * 5.0) + ph1);
         const alpha = fadeIn * fadeOut * fadeOut * shimmer * 0.96;
 
-        // Gradual size taper as each ember rises and cools
         const baseSize = 0.044 + rand(seed + 11.4) * 0.042;
         const sizeCurve = smoothstep(0.0, 0.12, life) * (1.0 - 0.72 * Math.pow(life, 1.15));
 
-        // Temperature color ramp: bright core -> hot flame -> cooling deep ember
         if (life < 0.35) {
           cScratch.copy(cCore).lerp(cHot, life / 0.35);
         } else {
@@ -250,7 +576,7 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
         setPt(x, y, z, cScratch, baseSize * sizeCurve, alpha);
       }
 
-      // 2. Ambient crypt embers drifting organically upward with continuous turbulence & cooling taper
+      // 2b. Ambient crypt embers drifting organically upward
       for (let i = 0; i < 36; i++) {
         const rate = 0.14 + rand(i * 3.1 + 4.2) * 0.15;
         const phase = rand(i * 7.5 + 9.1);
@@ -270,7 +596,6 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
 
         const startY = 0.06 + rand(seed + 7.3) * 0.32;
         const travelY = 1.65 + rand(seed + 8.1) * 1.15;
-        // Buoyant upward ease: rises smoothly and decelerates gently as the ember cools
         const easedY = 1.0 - Math.pow(1.0 - life, 1.35);
 
         const fadeIn = smoothstep(0.0, 0.18, life);
@@ -294,47 +619,35 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
         );
       }
 
-      // 3. Attack crescent wave & impact spark shower timed to mocap swings
-      const winStart = isA ? 0.58 : 0.45;
-      const winEnd = isA ? 1.32 : 1.55;
-      slashMesh.visible = false;
-      shockMesh.visible = false;
-
-      if (animName === "attack" && animT >= winStart && animT <= winEnd) {
-        const p = (animT - winStart) / (winEnd - winStart);
-        slashMesh.visible = true;
-        slashMesh.position.set(originX, isA ? 1.24 : 1.18, isA ? 0.16 : 0.08);
-        slashMesh.rotation.set(isA ? 0.30 : 0.12, isA ? -0.45 + p * 1.15 : p * Math.PI * 2.2, isA ? -0.42 : 0.18);
-        slashMat.uniforms.uAlpha.value = Math.sin(p * Math.PI) * 0.96;
-        slashMat.uniforms.uTime.value = globalT;
-
-        shockMesh.visible = true;
-        shockMesh.position.x = originX;
-        const sc = 0.55 + p * 1.95;
-        shockMesh.scale.set(sc, sc, 1);
-        shockMat.opacity = (1 - p) * 0.58;
-
-        for (let i = 0; i < 36; i++) {
-          const dt = p * 0.65;
-          const az = -1.8 + rand(i * 4.4) * 3.6;
-          const spd = 1.2 + rand(i * 6.9) * 2.4;
-          const drag = 1.0 - 0.32 * p;
-          const y = 0.95 + (0.8 + rand(i * 2.5) * 2.0) * dt - 3.6 * dt * dt;
-          if (y < 0.04) continue;
-
-          const sparkFade = smoothstep(0.0, 0.08, p) * Math.pow(1.0 - p, 1.35);
-          const sparkSize = (0.032 + rand(i * 8.3) * 0.028) * (1.0 - 0.65 * p);
-          cScratch.copy(cCore).lerp(cHot, Math.min(1, p * 1.4)).lerp(cDeep, Math.max(0, (p - 0.45) / 0.55));
-
-          setPt(
-            originX + Math.sin(az) * spd * drag * dt,
-            y,
-            0.35 + Math.cos(az) * spd * 0.8 * drag * dt,
-            cScratch,
-            sparkSize,
-            sparkFade * 1.0,
-          );
+      // 2c. Live ballistic impact & blade-shed sparks (gravity + drag + cooling taper)
+      const dragFactor = stepDt > 0 ? Math.max(0, 1.0 - stepDt * 2.4) : 1.0;
+      for (let i = 0; i < sparks.length; i++) {
+        const s = sparks[i];
+        if (!s.active) continue;
+        if (stepDt > 0) {
+          s.age += stepDt;
+          if (s.age >= s.life) {
+            s.active = false;
+            continue;
+          }
+          s.vx *= dragFactor;
+          s.vz *= dragFactor;
+          s.vy -= 5.8 * stepDt;
+          s.x += s.vx * stepDt;
+          s.y += s.vy * stepDt;
+          s.z += s.vz * stepDt;
+          if (s.y < 0.09) {
+            s.y = 0.09;
+            s.vy = Math.abs(s.vy) * 0.35;
+            s.vx *= 0.65;
+            s.vz *= 0.65;
+          }
         }
+        const p = s.age / s.life;
+        const sparkAlpha = smoothstep(0.0, 0.06, p) * Math.pow(1.0 - p, 1.5);
+        const sparkSize = s.size * (1.0 - 0.68 * p);
+        cScratch.copy(cCore).lerp(cHot, Math.min(1, p * 1.5)).lerp(cDeep, Math.max(0, (p - 0.45) / 0.55));
+        setPt(s.x, s.y, s.z, cScratch, sparkSize, sparkAlpha);
       }
 
       // Zero out unused particles cleanly

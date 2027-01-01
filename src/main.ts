@@ -58,6 +58,7 @@ async function boot() {
         url: "./assets/weapons/claymore.glb",
         targetLength: 1.66,
         gripFractionFromMin: 0.192,
+        bladeBaseFrac: 0.14,
         handleScaleX: 0.54,
         handleScaleZ: 0.64,
         palmOffset: 0.032,
@@ -77,6 +78,13 @@ async function boot() {
         attack: "./assets/opengame/anims/great_sword_slash.glb",
         defeat: "./assets/opengame/anims/falling_back_death.glb",
       },
+      // Snappy claymore rhythm: crisp coil -> explosive cleave (0.68..1.10s) -> athletic guard recovery (~0.91s total)
+      attackSpeedCurve: (clipT: number) => {
+        if (clipT < 0.68) return 1.70;
+        if (clipT < 1.10) return 2.35;
+        return 1.72;
+      },
+      attackTrimEnd: 1.66,
     }),
     loadKing({
       side: "black",
@@ -87,6 +95,7 @@ async function boot() {
         url: "./assets/weapons/battle_axe.glb",
         targetLength: 1.54,
         gripFractionFromMin: 0.31,
+        bladeBaseFrac: 0.34,
         handleScaleX: 0.56,
         handleScaleZ: 0.66,
         palmOffset: 0.032,
@@ -106,6 +115,16 @@ async function boot() {
         attack: "./assets/opengame/anims/great_sword_spin_attack.glb",
         defeat: "./assets/opengame/anims/standing_death.glb",
       },
+      // Relentless 2-beat whirlwind + weighty ground slam (~1.01s total)
+      attackSpeedCurve: (clipT: number) => {
+        if (clipT < 0.26) return 1.72;
+        if (clipT < 0.68) return 1.95;
+        if (clipT < 0.84) return 1.58;
+        if (clipT < 1.26) return 2.20;
+        if (clipT < 1.38) return 1.20; // brief weighty settle as axe bites stone
+        return 1.68;
+      },
+      attackTrimEnd: 1.80,
     }),
   ]);
 
@@ -163,6 +182,8 @@ async function boot() {
       label.textContent = m === "white" ? "Roderic · King A" : "Istra · King B";
     }
     setCam(camPreset);
+    vfxA.resetCombat();
+    vfxB.resetCombat();
   };
 
   const applyAnim = (a: AnimName, overrideT?: number) => {
@@ -179,6 +200,10 @@ async function boot() {
       defeat: "Death",
     };
     animPill.textContent = labels[a];
+    if (a === "attack" || overrideT !== undefined) {
+      vfxA.resetCombat();
+      vfxB.resetCombat();
+    }
     kingA.play(a, overrideT);
     kingB.play(a, overrideT);
   };
@@ -256,6 +281,26 @@ async function boot() {
     renderOnce(0);
   };
 
+  (window as unknown as Record<string, unknown>).__SOULS_START_LIVE = (newMode: "white" | "black" | "compare", newAnim: AnimName, newCam?: "hero" | "board" | "top") => {
+    controls.minDistance = 2.0;
+    applyMode(newMode);
+    if (newCam) setCam(newCam);
+    applyAnim(newAnim);
+    frozenT = true; // let __SOULS_STEP drive deterministic real-time dt steps
+    renderOnce(0);
+  };
+
+  (window as unknown as Record<string, unknown>).__SOULS_STEP = (stepDt: number) => {
+    frozenT = false;
+    renderOnce(stepDt);
+    frozenT = true;
+    return {
+      anim,
+      clipA: kingA.getClipTime(),
+      clipB: kingB.getClipTime(),
+    };
+  };
+
   (window as unknown as Record<string, unknown>).__SOULS_FOCUS_GRIP = (
     newMode: "white" | "black",
     newAnim: AnimName,
@@ -285,13 +330,18 @@ async function boot() {
   };
 
   function renderOnce(dt: number) {
-    if (!frozenT && dt > 0) {
-      globalT += dt;
-      animT += dt;
-      kingA.update(dt);
-      kingB.update(dt);
-      if (anim === "attack" && animT > Math.max(kingA.durations.attack, kingB.durations.attack) + 0.25) {
-        applyAnim("idle");
+    const activeDt = !frozenT && dt > 0 ? dt : 0;
+    if (activeDt > 0) {
+      globalT += activeDt;
+      animT += activeDt;
+      if (kingA.root.visible) kingA.update(activeDt);
+      if (kingB.root.visible) kingB.update(activeDt);
+      if (anim === "attack") {
+        const doneA = !kingA.root.visible || kingA.isAttackComplete();
+        const doneB = !kingB.root.visible || kingB.isAttackComplete();
+        if (doneA && doneB) {
+          applyAnim("idle");
+        }
       }
       if (autoSpin) {
         controls.autoRotate = true;
@@ -307,11 +357,11 @@ async function boot() {
 
     if (kingA.root.visible) {
       const b = kingA.getBladeWorldLine();
-      vfxA.update(globalT, anim, animT, b.base, b.tip, kingA.root.position.x);
+      vfxA.update(globalT, activeDt, anim, kingA.getClipTime(), b.base, b.tip, kingA.root.position.x);
     }
     if (kingB.root.visible) {
       const b = kingB.getBladeWorldLine();
-      vfxB.update(globalT, anim, animT, b.base, b.tip, kingB.root.position.x);
+      vfxB.update(globalT, activeDt, anim, kingB.getClipTime(), b.base, b.tip, kingB.root.position.x);
     }
 
     renderer.render(scene, camera);

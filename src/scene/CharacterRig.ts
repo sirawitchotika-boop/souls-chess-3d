@@ -8,6 +8,12 @@ export interface WeaponAttachConfig {
   url: string;
   targetLength: number;
   gripFractionFromMin: number; // 0 = bottom pommel, 1 = blade tip (where UPPER right hand grabs)
+  handleScaleX?: number;       // Optional flat-thickness scale (X) so fingers wrap naturally
+  handleScaleZ?: number;       // Optional guard/blade-width scale (Z)
+  palmOffset?: number;         // Offset along palm interior normal into curled finger hollow (meters)
+  palmLerp?: number;           // Interpolation from wrist bone to middle knuckle (0..1)
+  oneHandPitchRad?: number;    // Pitch tilt toward knuckles in 1-handed carry
+  oneHandOutwardRad?: number;  // Outward clearance tilt away from shoulder/torso in 1-handed carry
   edgeSpinRad?: number;        // Optional spin around shaft axis (+Y) to orient cutting edge (+Z)
   tintHex?: number;
   metalness?: number;
@@ -42,6 +48,20 @@ export interface LoadedKing {
   update: (dt: number) => void;
   updateWeaponGrip: () => void;
   getBladeWorldLine: () => { base: THREE.Vector3; tip: THREE.Vector3 };
+  getGripWorldCenter: () => THREE.Vector3;
+}
+
+interface FingerChain {
+  j1: THREE.Object3D | null;
+  j2: THREE.Object3D | null;
+  j3: THREE.Object3D | null;
+}
+
+interface HandFingerBones {
+  chains: FingerChain[];
+  thumb1: THREE.Object3D | null;
+  thumb2: THREE.Object3D | null;
+  thumb3: THREE.Object3D | null;
 }
 
 function createLoader(): GLTFLoader {
@@ -103,6 +123,69 @@ function findBone(root: THREE.Object3D, pattern: RegExp): THREE.Object3D | null 
     }
   });
   return found;
+}
+
+function collectHandFingers(model: THREE.Object3D, side: "Left" | "Right"): HandFingerBones {
+  const get = (name: string) =>
+    findBone(model, new RegExp(`mixamorig:?${side}Hand${name}$`, "i")) ??
+    findBone(model, new RegExp(`${side}.*hand${name}$`, "i"));
+
+  const fingerNames = ["Index", "Middle", "Ring", "Pinky"];
+  const chains: FingerChain[] = fingerNames.map((fn) => ({
+    j1: get(`${fn}1`),
+    j2: get(`${fn}2`),
+    j3: get(`${fn}3`),
+  }));
+
+  return {
+    chains,
+    thumb1: get("Thumb1"),
+    thumb2: get("Thumb2"),
+    thumb3: get("Thumb3"),
+  };
+}
+
+/**
+ * Compute the exact center (X, Z) of the weapon shaft near gripY so asymmetric
+ * heads (like a single-bit battle axe) never pull the handle off the grip axis.
+ */
+function computeShaftCenterXZ(
+  wInner: THREE.Object3D,
+  gripY: number,
+  totalHeight: number,
+  fallbackCenter: THREE.Vector3,
+): { x: number; z: number } {
+  const yMin = gripY - totalHeight * 0.06;
+  const yMax = gripY + totalHeight * 0.015;
+  let minX = Infinity, maxX = -Infinity;
+  let minZ = Infinity, maxZ = -Infinity;
+  let hits = 0;
+
+  const v = new THREE.Vector3();
+  wInner.updateMatrixWorld(true);
+
+  wInner.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    const pos = mesh.geometry?.attributes?.position;
+    if (!pos) return;
+    const mat = mesh.matrixWorld;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mat);
+      if (v.y >= yMin && v.y <= yMax) {
+        if (v.x < minX) minX = v.x;
+        if (v.x > maxX) maxX = v.x;
+        if (v.z < minZ) minZ = v.z;
+        if (v.z > maxZ) maxZ = v.z;
+        hits++;
+      }
+    }
+  });
+
+  if (hits >= 10) {
+    return { x: (minX + maxX) * 0.5, z: (minZ + maxZ) * 0.5 };
+  }
+  return { x: fallbackCenter.x, z: fallbackCenter.z };
 }
 
 export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
@@ -171,6 +254,7 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
   };
   actions.idle.setLoop(THREE.LoopRepeat, Infinity);
   actions.move.setLoop(THREE.LoopRepeat, Infinity);
+  actions.move.timeScale = 0.72; // Heavy armored combat march cadence
   actions.attack.setLoop(THREE.LoopOnce, 1);
   actions.attack.clampWhenFinished = true;
   actions.defeat.setLoop(THREE.LoopOnce, 1);
@@ -183,14 +267,20 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
     defeat: animMap.defeat.duration,
   };
 
-  // Locate both hands, finger anchors & forearm for exact per-frame palm constraint
+  // Locate both hands, finger landmarks & forearm for palm-hollow weapon anchoring
   const leftHand = findBone(model, /mixamorig:?LeftHand$/i) ?? findBone(model, /left.*hand$/i);
   const leftMiddle = findBone(model, /mixamorig:?LeftHandMiddle1$/i) ?? findBone(model, /left.*handmiddle1$/i);
+  const leftIndex = findBone(model, /mixamorig:?LeftHandIndex1$/i) ?? findBone(model, /left.*handindex1$/i);
+  const leftPinky = findBone(model, /mixamorig:?LeftHandPinky1$/i) ?? findBone(model, /left.*handpinky1$/i);
+
   const rightHand = findBone(model, /mixamorig:?RightHand$/i) ?? findBone(model, /right.*hand$/i);
   const rightMiddle = findBone(model, /mixamorig:?RightHandMiddle1$/i) ?? findBone(model, /right.*handmiddle1$/i);
   const rightIndex = findBone(model, /mixamorig:?RightHandIndex1$/i) ?? findBone(model, /right.*handindex1$/i);
   const rightPinky = findBone(model, /mixamorig:?RightHandPinky1$/i) ?? findBone(model, /right.*handpinky1$/i);
   const rightForeArm = findBone(model, /mixamorig:?RightForeArm$/i) ?? findBone(model, /right.*forearm$/i);
+
+  const leftFingers = collectHandFingers(model, "Left");
+  const rightFingers = collectHandFingers(model, "Right");
 
   // Normalize sculpted CC0 weapon so +Y = pommel -> blade tip, ±X = flat thickness, +Z = cutting edge / guard width
   const weaponGroup = new THREE.Group();
@@ -213,7 +303,9 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
   const alignedSize = new THREE.Vector3();
   alignedBox.getSize(alignedSize);
   const wScale = cfg.weapon.targetLength / Math.max(0.001, alignedSize.y);
-  wInner.scale.setScalar(wScale);
+  const scaleX = cfg.weapon.handleScaleX ?? 1;
+  const scaleZ = cfg.weapon.handleScaleZ ?? 1;
+  wInner.scale.set(wScale * scaleX, wScale, wScale * scaleZ);
   wInner.updateMatrixWorld(true);
 
   const finalBox = new THREE.Box3().setFromObject(wInner);
@@ -222,9 +314,10 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
   const finalCenter = new THREE.Vector3();
   finalBox.getCenter(finalCenter);
 
-  // Center X/Z shaft straight along local (0, y, 0), and place UPPER right-hand grip at (0, 0, 0)
+  // Center X/Z straight along the actual handle shaft (not asymmetric axe head bounds) and place UPPER grip at (0,0,0)
   const gripY = finalBox.min.y + finalSize.y * cfg.weapon.gripFractionFromMin;
-  wInner.position.set(-finalCenter.x, -gripY, -finalCenter.z);
+  const shaftCenter = computeShaftCenterXZ(wInner, gripY, finalSize.y, finalCenter);
+  wInner.position.set(-shaftCenter.x, -gripY, -shaftCenter.z);
 
   wInner.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
@@ -258,13 +351,25 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
   // Attach directly to `root` (NOT inside bone hierarchy) so bone roll/scale never warps the weapon!
   root.add(weaponGroup);
 
-  // Reusable scratch math objects for zero-GC per-frame Two-Handed Palm Constraint
+  // Reusable scratch math objects for zero-GC per-frame Palm-Hollow Grip Constraint & Finger Clamping
   const vL = new THREE.Vector3();
-  const vLM = new THREE.Vector3();
+  const vLHand = new THREE.Vector3();
+  const vLMid = new THREE.Vector3();
+  const vLIdx = new THREE.Vector3();
+  const vLPnk = new THREE.Vector3();
+  const vLFwd = new THREE.Vector3();
+  const vLAcross = new THREE.Vector3();
+  const vLNorm = new THREE.Vector3();
+
   const vR = new THREE.Vector3();
-  const vRM = new THREE.Vector3();
-  const vRI = new THREE.Vector3();
-  const vRP = new THREE.Vector3();
+  const vRHand = new THREE.Vector3();
+  const vRMid = new THREE.Vector3();
+  const vRIdx = new THREE.Vector3();
+  const vRPnk = new THREE.Vector3();
+  const vRFwd = new THREE.Vector3();
+  const vRAcross = new THREE.Vector3();
+  const vRNorm = new THREE.Vector3();
+
   const vRFA = new THREE.Vector3();
   const vY = new THREE.Vector3();
   const vEdge = new THREE.Vector3();
@@ -273,44 +378,185 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
   const vTmp = new THREE.Vector3();
   const mBasis = new THREE.Matrix4();
   const qSpin = new THREE.Quaternion();
+  const eScratch = new THREE.Euler(0, 0, 0, "XYZ");
+
   const edgeSpinRad = cfg.weapon.edgeSpinRad ?? 0;
+  const palmOffset = cfg.weapon.palmOffset ?? 0.033;
+  const palmLerp = cfg.weapon.palmLerp ?? 0.72;
+  const oneHandPitchRad = cfg.weapon.oneHandPitchRad ?? 0.26;
+  const oneHandOutwardRad = cfg.weapon.oneHandOutwardRad ?? 0.20;
+
+  const DEG = Math.PI / 180;
+
+  /**
+   * Procedurally clamp gripping hand fingers into a natural wrapped fist around
+   * the handle so animations that leave fingers straight/splayed (e.g. RightHandIndex1)
+   * wrap cleanly without clipping through the grip.
+   */
+  const clampHandFingers = (hand: HandFingerBones, side: "left" | "right") => {
+    const s = side === "left" ? 1 : -1;
+
+    for (let f = 0; f < hand.chains.length; f++) {
+      const chain = hand.chains[f];
+      // Index slightly tighter at base than animation default (33 deg -> >= 66 deg)
+      const minJ1 = (f === 0 ? 66 : 70) * DEG;
+      const maxJ1 = 88 * DEG;
+      const minJ2 = 60 * DEG;
+      const maxJ2 = 86 * DEG;
+      const minJ3 = 34 * DEG;
+      const maxJ3 = 66 * DEG;
+
+      if (chain.j1) {
+        eScratch.setFromQuaternion(chain.j1.quaternion, "XYZ");
+        eScratch.x = THREE.MathUtils.clamp(eScratch.x, minJ1, maxJ1);
+        eScratch.z = THREE.MathUtils.clamp(eScratch.z, -10 * DEG, 10 * DEG);
+        chain.j1.quaternion.setFromEuler(eScratch);
+      }
+      if (chain.j2) {
+        eScratch.setFromQuaternion(chain.j2.quaternion, "XYZ");
+        eScratch.x = THREE.MathUtils.clamp(eScratch.x, minJ2, maxJ2);
+        eScratch.z = THREE.MathUtils.clamp(eScratch.z, -6 * DEG, 6 * DEG);
+        chain.j2.quaternion.setFromEuler(eScratch);
+      }
+      if (chain.j3) {
+        eScratch.setFromQuaternion(chain.j3.quaternion, "XYZ");
+        eScratch.x = THREE.MathUtils.clamp(eScratch.x, minJ3, maxJ3);
+        chain.j3.quaternion.setFromEuler(eScratch);
+      }
+    }
+
+    // Clamp thumb opposition and inward wrap snugly across the handle / index finger
+    if (hand.thumb1) {
+      eScratch.setFromQuaternion(hand.thumb1.quaternion, "XYZ");
+      eScratch.x = THREE.MathUtils.clamp(eScratch.x, 34 * DEG, 56 * DEG);
+      const zSigned = eScratch.z * s;
+      eScratch.z = THREE.MathUtils.clamp(zSigned, 4 * DEG, 22 * DEG) * s;
+      hand.thumb1.quaternion.setFromEuler(eScratch);
+    }
+    if (hand.thumb2) {
+      eScratch.setFromQuaternion(hand.thumb2.quaternion, "XYZ");
+      eScratch.x = THREE.MathUtils.clamp(eScratch.x, 6 * DEG, 34 * DEG);
+      const zWrap = -eScratch.z * s; // Left thumb wraps -Z, Right thumb wraps +Z
+      eScratch.z = -THREE.MathUtils.clamp(zWrap, 34 * DEG, 58 * DEG) * s;
+      hand.thumb2.quaternion.setFromEuler(eScratch);
+    }
+    if (hand.thumb3) {
+      eScratch.setFromQuaternion(hand.thumb3.quaternion, "XYZ");
+      eScratch.x = THREE.MathUtils.clamp(eScratch.x, 4 * DEG, 44 * DEG);
+      const zTip = -eScratch.z * s;
+      eScratch.z = -THREE.MathUtils.clamp(zTip, 36 * DEG, 64 * DEG) * s;
+      hand.thumb3.quaternion.setFromEuler(eScratch);
+    }
+  };
+
+  let currentAnim: AnimName = "idle";
+
+  const computePalmHollow = (
+    handBone: THREE.Object3D,
+    midBone: THREE.Object3D | null,
+    idxBone: THREE.Object3D | null,
+    pnkBone: THREE.Object3D | null,
+    isRight: boolean,
+    outHand: THREE.Vector3,
+    outMid: THREE.Vector3,
+    outIdx: THREE.Vector3,
+    outPnk: THREE.Vector3,
+    outFwd: THREE.Vector3,
+    outAcross: THREE.Vector3,
+    outNorm: THREE.Vector3,
+    outHollow: THREE.Vector3,
+  ) => {
+    handBone.getWorldPosition(outHand);
+    root.worldToLocal(outHand);
+    outHollow.copy(outHand);
+
+    if (midBone) {
+      midBone.getWorldPosition(outMid);
+      root.worldToLocal(outMid);
+      outFwd.subVectors(outMid, outHand);
+      if (outFwd.lengthSq() > 1e-8) outFwd.normalize();
+      else outFwd.set(0, 1, 0);
+      outHollow.lerp(outMid, palmLerp);
+    } else {
+      outFwd.set(0, 1, 0);
+    }
+
+    if (idxBone && pnkBone) {
+      idxBone.getWorldPosition(outIdx);
+      root.worldToLocal(outIdx);
+      pnkBone.getWorldPosition(outPnk);
+      root.worldToLocal(outPnk);
+      outAcross.subVectors(outIdx, outPnk);
+      if (outAcross.lengthSq() > 1e-8) outAcross.normalize();
+      else outAcross.set(isRight ? 1 : -1, 0, 0);
+
+      // Right hand: Across (+X) x Forward (+Y) = Palm Interior (+Z)
+      // Left hand:  Forward (+Y) x Across (-X) = Palm Interior (+Z)
+      if (isRight) outNorm.crossVectors(outAcross, outFwd);
+      else outNorm.crossVectors(outFwd, outAcross);
+
+      if (outNorm.lengthSq() > 1e-8) {
+        outNorm.normalize();
+        outHollow.addScaledVector(outNorm, palmOffset);
+      }
+    } else {
+      outAcross.set(isRight ? 1 : -1, 0, 0);
+      outNorm.set(0, 0, 1);
+    }
+  };
 
   const updateWeaponGrip = () => {
     if (!rightHand) return;
-    root.updateMatrixWorld(true);
 
-    // Palm centers in root-local coordinates (handles root.position/rotation cleanly!)
-    rightHand.getWorldPosition(vR);
-    root.worldToLocal(vR);
-    if (rightMiddle) {
-      rightMiddle.getWorldPosition(vRM);
-      root.worldToLocal(vRM);
-      vR.lerp(vRM, 0.52);
-    }
+    // 1. Check wrist spacing to detect two-handed vs one-handed carry before clamping left hand
+    root.updateMatrixWorld(true);
+    rightHand.getWorldPosition(vRHand);
+    root.worldToLocal(vRHand);
 
     let hasTwoHands = false;
-    if (leftHand) {
-      leftHand.getWorldPosition(vL);
-      root.worldToLocal(vL);
-      if (leftMiddle) {
-        leftMiddle.getWorldPosition(vLM);
-        root.worldToLocal(vLM);
-        vL.lerp(vLM, 0.52);
-      }
-      const handDist = vL.distanceTo(vR);
-      if (handDist >= 0.04 && handDist < 0.36) {
+    if (leftHand && currentAnim !== "defeat") {
+      leftHand.getWorldPosition(vLHand);
+      root.worldToLocal(vLHand);
+      const wristDist = vLHand.distanceTo(vRHand);
+      if (wristDist >= 0.04 && wristDist < 0.36) {
         hasTwoHands = true;
       }
     }
 
-    // Anchor upper grip dead-center in Right Palm
+    // 2. Procedurally clamp gripping fingers so they wrap cleanly around the hilt/shaft
+    if (currentAnim !== "defeat") {
+      clampHandFingers(rightFingers, "right");
+      if (hasTwoHands) {
+        clampHandFingers(leftFingers, "left");
+      }
+      root.updateMatrixWorld(true);
+    }
+
+    // 3. Compute exact palm-interior hollow anchors for Right (and Left when two-handed)
+    computePalmHollow(
+      rightHand, rightMiddle, rightIndex, rightPinky, true,
+      vRHand, vRMid, vRIdx, vRPnk, vRFwd, vRAcross, vRNorm, vR,
+    );
+
+    if (leftHand && hasTwoHands) {
+      computePalmHollow(
+        leftHand, leftMiddle, leftIndex, leftPinky, false,
+        vLHand, vLMid, vLIdx, vLPnk, vLFwd, vLAcross, vLNorm, vL,
+      );
+      const hollowDist = vL.distanceTo(vR);
+      if (hollowDist < 0.035 || hollowDist > 0.38) {
+        hasTwoHands = false;
+      }
+    }
+
+    // Anchor upper grip dead-center in Right palm interior hollow
     weaponGroup.position.copy(vR);
 
     if (hasTwoHands) {
-      // TWO-HANDED MODE: Weapon shaft +Y runs EXACTLY from Left Palm straight through Right Palm!
+      // TWO-HANDED MODE: Weapon shaft +Y runs EXACTLY from Left palm hollow through Right palm hollow
       vY.subVectors(vR, vL).normalize();
 
-      // Cutting edge (+Z) faces outward away from the right forearm/wrist into the strike!
+      // Cutting edge (+Z) faces outward away from the right forearm & knuckles into the strike
       if (rightForeArm) {
         rightForeArm.getWorldPosition(vRFA);
         root.worldToLocal(vRFA);
@@ -318,33 +564,23 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
       } else {
         vEdge.set(0, 0, 1);
       }
-      if (rightMiddle) {
-        rightHand.getWorldPosition(vTmp);
-        root.worldToLocal(vTmp);
-        vTmp.subVectors(vRM, vTmp).normalize();
-        if (vEdge.lengthSq() > 1e-6) vEdge.normalize().lerp(vTmp, 0.35);
-        else vEdge.copy(vTmp);
+      if (vEdge.lengthSq() > 1e-6) {
+        vEdge.normalize().lerp(vRFwd, 0.38);
+      } else {
+        vEdge.copy(vRFwd);
       }
     } else {
-      // ONE-HANDED MODE (brutal_walk / death): Shaft aligns across the closed fist (pinky -> index)
-      if (rightIndex && rightPinky) {
-        rightIndex.getWorldPosition(vRI);
-        root.worldToLocal(vRI);
-        rightPinky.getWorldPosition(vRP);
-        root.worldToLocal(vRP);
-        vY.subVectors(vRI, vRP);
-        if (vY.lengthSq() < 1e-6) vY.set(0, 1, 0);
-        else vY.normalize();
-      } else {
-        vY.set(0, 1, 0);
-      }
-      if (rightMiddle) {
-        rightHand.getWorldPosition(vTmp);
-        root.worldToLocal(vTmp);
-        vEdge.subVectors(vRM, vTmp);
-      } else {
-        vEdge.set(0, 0, 1);
-      }
+      // ONE-HANDED MODE (sword_and_shield_run / defeat): Shaft aligns along curled fist hollow (pinky -> index),
+      // tilted slightly forward (+vRFwd) and outward (-vRNorm) so the weapon clears the wrist and shoulder pauldron
+      vY.copy(vRAcross)
+        .addScaledVector(vRFwd, Math.tan(oneHandPitchRad))
+        .addScaledVector(vRNorm, -Math.tan(oneHandOutwardRad));
+      if (vY.lengthSq() < 1e-6) vY.set(0, 1, 0);
+      else vY.normalize();
+
+      // Cutting edge faces outward along fingers/knuckles
+      vEdge.copy(vRFwd);
+      if (vEdge.lengthSq() < 1e-6) vEdge.set(0, 0, 1);
     }
 
     // Orthonormal basis: X = flat of blade, Y = shaft, Z = cutting edge (+Z)
@@ -377,7 +613,6 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
     root.add(headMarker);
   }
 
-  let currentAnim: AnimName = "idle";
   const play = (name: AnimName, timeOverride?: number) => {
     const next = actions[name];
     const prev = actions[currentAnim];
@@ -401,6 +636,7 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
 
   const bVec = new THREE.Vector3();
   const tVec = new THREE.Vector3();
+  const gVec = new THREE.Vector3();
 
   return {
     side: cfg.side,
@@ -427,6 +663,10 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
       bladeBase.getWorldPosition(bVec);
       bladeTip.getWorldPosition(tVec);
       return { base: bVec.clone(), tip: tVec.clone() };
+    },
+    getGripWorldCenter() {
+      weaponGroup.getWorldPosition(gVec);
+      return gVec.clone();
     },
   };
 }

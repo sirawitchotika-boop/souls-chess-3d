@@ -10,7 +10,7 @@ const CHARACTERS = [
 
 const ANIMS = [
   "great_sword_idle",
-  "brutal_walk",
+  "sword_and_shield_run",
   "great_sword_slash",
   "great_sword_spin_attack",
   "falling_back_death",

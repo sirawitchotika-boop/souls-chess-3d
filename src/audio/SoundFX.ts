@@ -46,6 +46,7 @@ type CueKey =
   | "voice_hit_abyss1"
   | "voice_hit_abyss2"
   | "check"
+  | "promo_open"
   | "promote"
   | "victory"
   | "defeat"
@@ -80,6 +81,7 @@ const SFX_KEYS: CueKey[] = [
   "voice_hit_abyss1",
   "voice_hit_abyss2",
   "check",
+  "promo_open",
   "promote",
   "victory",
   "defeat",
@@ -115,6 +117,7 @@ const AUDIO_URLS: Record<CueKey, string> = {
   voice_hit_abyss1: "./assets/audio/voice_hit_abyss1.mp3",
   voice_hit_abyss2: "./assets/audio/voice_hit_abyss2.mp3",
   check: "./assets/audio/check.mp3",
+  promo_open: "./assets/audio/promo_open.mp3",
   promote: "./assets/audio/promote.mp3",
   victory: "./assets/audio/victory.mp3",
   defeat: "./assets/audio/defeat.mp3",
@@ -158,6 +161,7 @@ export interface SoundController {
   playCaptureImpact: (heavy?: boolean) => void;
   playPreviewClash: () => void;
   playCheck: () => void;
+  playPromoOpen: () => void;
   playPromote: () => void;
   playGameOver: (victory: boolean) => void;
   getStatus: () => SoundStatus;
@@ -712,10 +716,17 @@ export function createSoundFX(): SoundController {
       }
     },
 
+    playPromoOpen() {
+      vibrate(12);
+      if (!playBuffer("promo_open", 0.85, 0.98, 1.02)) {
+        playWarmFallback(280, 210, 0.32, 0.22);
+      }
+    },
+
     playPromote() {
       vibrate([20, 30, 34]);
       duckBgmBriefly(0.42, 1.4);
-      if (!playBuffer("promote", 1.02, 1.0, 1.0)) {
+      if (!playBuffer("promote", 1.06, 1.0, 1.0)) {
         playWarmFallback(520, 780, 0.45, 0.38);
       }
     },

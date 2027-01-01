@@ -102,6 +102,7 @@ const btnNewGame = document.getElementById("btnNewGame") as HTMLButtonElement;
 const btnSound = document.getElementById("btnSound") as HTMLButtonElement;
 
 const promoDialog = document.getElementById("promoDialog") as HTMLDialogElement;
+const btnCancelPromo = document.getElementById("btnCancelPromo") as HTMLButtonElement;
 const newGameDialog = document.getElementById("newGameDialog") as HTMLDialogElement;
 const settingsDialog = document.getElementById("settingsDialog") as HTMLDialogElement;
 const btnMuteAll = document.getElementById("btnMuteAll") as HTMLButtonElement;
@@ -326,6 +327,7 @@ async function boot() {
   let inspectedEnemySquare: Square | null = null;
   let lastMove: { from: Square; to: Square; san: string; moveNum: number; side: "w" | "b" } | null = null;
   let pendingPromotion: { from: Square; to: Square } | null = null;
+  let promoArmedAt = 0;
   let aiTimer: number | null = null;
   let aiThinking = false;
   let activeAnim: ActiveAnim | null = null;
@@ -1100,8 +1102,16 @@ async function boot() {
       const matching = legalFromSelected.filter((m) => m.to === sq);
       if (matching.length > 0) {
         if (matching.some((m) => m.promotion)) {
+          if (promoDialog.open) return;
           pendingPromotion = { from: selectedSquare, to: sq };
-          promoDialog.showModal();
+          // Defer opening past the current pointerup -> synthetic click cycle on Android Chrome
+          // so the tap on rank 8 never clicks through onto the Queen card.
+          window.setTimeout(() => {
+            if (!pendingPromotion || promoDialog.open) return;
+            promoArmedAt = performance.now() + 220;
+            sound.playPromoOpen();
+            promoDialog.showModal();
+          }, 45);
           return;
         }
         const executed = chess.move({ from: selectedSquare, to: sq });
@@ -1185,24 +1195,40 @@ async function boot() {
     }
   };
 
-  // Promotion dialog handler
-  promoDialog.addEventListener("close", () => {
-    const choice = promoDialog.returnValue as PieceSymbol | "";
-    promoDialog.returnValue = "";
-    if (choice && pendingPromotion) {
-      const { from, to } = pendingPromotion;
+  // Promotion dialog handlers (explicit buttons + 220ms ghost-click guard + Cancel Move)
+  document.querySelectorAll<HTMLButtonElement>("[data-promo]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (performance.now() < promoArmedAt) return;
+      const choice = btn.dataset.promo as PieceSymbol | undefined;
+      const pending = pendingPromotion;
       pendingPromotion = null;
-      const executed = chess.move({ from, to, promotion: choice });
+      if (promoDialog.open) promoDialog.close();
+      if (!choice || !pending) return;
+      const executed = chess.move({ from: pending.from, to: pending.to, promotion: choice });
       if (executed) {
         playMove(executed);
         showToast(`Promoted to ${PIECE_ROSTER.white[choice as PieceType].shortName}`);
       }
-    } else {
+    });
+  });
+
+  btnCancelPromo.addEventListener("click", () => {
+    if (performance.now() < promoArmedAt) return;
+    pendingPromotion = null;
+    if (promoDialog.open) promoDialog.close();
+    showToast("Promotion canceled");
+  });
+
+  promoDialog.addEventListener("close", () => {
+    // Guard against stale async close events firing after the player already reopened the picker
+    if (!promoDialog.open) {
       pendingPromotion = null;
     }
   });
 
   const startNewGame = () => {
+    pendingPromotion = null;
+    if (promoDialog.open) promoDialog.close();
     if (aiTimer !== null) {
       window.clearTimeout(aiTimer);
       aiTimer = null;
@@ -1426,6 +1452,21 @@ async function boot() {
       syncSettingsUI();
     }
     sound.playPreviewClash();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-audition-cue]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (sound.isMuted()) {
+        sound.updateSettings({ muted: false });
+        syncSettingsUI();
+      }
+      sound.unlock();
+      const cue = btn.dataset.auditionCue;
+      if (cue === "check") sound.playCheck();
+      else if (cue === "promote") sound.playPromote();
+      else if (cue === "victory") sound.playGameOver(true);
+      else if (cue === "defeat") sound.playGameOver(false);
+    });
   });
 
   btnCloseSettings.addEventListener("click", () => {

@@ -792,6 +792,32 @@
       background: rgba(144, 68, 20, 0.85);
       color: #fff4df;
     }
+    .cue-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.28rem;
+    }
+    .cue-chip {
+      min-block-size: 36px;
+      padding: 0.22rem 0.25rem;
+      border-radius: 0.45rem;
+      border: 1px solid var(--border);
+      background: rgba(24, 20, 31, 0.96);
+      color: #e9decb;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .cue-chip:active {
+      border-color: rgba(246, 178, 92, 0.85);
+      background: rgba(144, 68, 20, 0.75);
+      color: #fff6e6;
+    }
+    .cue-chip.danger {
+      color: #f6b8b8;
+      border-color: rgba(223, 92, 92, 0.36);
+    }
 
     .toast {
       position: fixed;
@@ -943,36 +969,37 @@
     </section>
   </div>
 
-  <!-- Native Modal Dialog: Pawn Promotion Picker -->
-  <dialog id="promoDialog" closedby="none" aria-labelledby="promoTitle">
-    <form method="dialog" class="dlg-body">
+  <!-- Native Modal Dialog: Pawn Promotion Picker (ghost-click safe, no autofocus, with Cancel) -->
+  <dialog id="promoDialog" closedby="any" aria-labelledby="promoTitle">
+    <div class="dlg-body">
       <div>
         <h1 class="dlg-title" id="promoTitle">Ascend Fallen Pawn</h1>
         <p class="dlg-desc">Choose the Ashen Order champion taking the 8th rank.</p>
       </div>
       <div class="promo-grid">
-        <button type="submit" value="q" class="promo-card" autofocus>
+        <button type="button" data-promo="q" class="promo-card">
           <span class="promo-glyph" aria-hidden="true">♕</span>
           <span class="promo-piece">Queen</span>
           <span class="promo-hero">Lualhati · Solar</span>
         </button>
-        <button type="submit" value="r" class="promo-card">
+        <button type="button" data-promo="r" class="promo-card">
           <span class="promo-glyph" aria-hidden="true">♖</span>
           <span class="promo-piece">Rook</span>
           <span class="promo-hero">Citrinus · Golem</span>
         </button>
-        <button type="submit" value="b" class="promo-card">
+        <button type="button" data-promo="b" class="promo-card">
           <span class="promo-glyph" aria-hidden="true">♗</span>
           <span class="promo-piece">Bishop</span>
           <span class="promo-hero">Venn · Prelate</span>
         </button>
-        <button type="submit" value="n" class="promo-card">
+        <button type="button" data-promo="n" class="promo-card">
           <span class="promo-glyph" aria-hidden="true">♘</span>
           <span class="promo-piece">Knight</span>
           <span class="promo-hero">Cernun · Stag</span>
         </button>
       </div>
-    </form>
+      <button type="button" id="btnCancelPromo" class="btn">Cancel Move</button>
+    </div>
   </dialog>
 
   <!-- Native Modal Dialog: New Game Confirmation -->
@@ -1039,6 +1066,19 @@
             <button type="button" class="seg-btn" data-cam-mode="all" aria-pressed="true">All</button>
             <button type="button" class="seg-btn" data-cam-mode="major" aria-pressed="false">Major</button>
             <button type="button" class="seg-btn" data-cam-mode="off" aria-pressed="false">Off</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label-line">
+            <span>Audition Stingers</span>
+            <span class="setting-hint">Dark Souls cues</span>
+          </div>
+          <div class="cue-grid" role="group" aria-label="Audition gothic stingers">
+            <button type="button" class="cue-chip" data-audition-cue="check">Check</button>
+            <button type="button" class="cue-chip" data-audition-cue="promote">Promote</button>
+            <button type="button" class="cue-chip" data-audition-cue="victory">Win</button>
+            <button type="button" class="cue-chip danger" data-audition-cue="defeat">Defeat</button>
           </div>
         </div>
       </div>

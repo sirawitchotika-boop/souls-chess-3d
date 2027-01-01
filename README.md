@@ -4,20 +4,20 @@ A Dark Souls-inspired 3D Western Chess game built for mobile browsers with Three
 
 **Live Preview:** https://sirawitchotika-boop.github.io/souls-chess-3d/
 
-## Current Milestone — Phase 3: Camera Panning, Audio, Haptics & Combat VFX
+## Current Milestone — Phase 4A: Real CC0 Audio, BGM & Souls Combat Feel
 - **Distinct 12-Piece Soulslike Roster & Dual-LOD Pipeline:** ultra-light vertex-colored Board LODs (~1.3 MB initial download, static baked idle poses with 0 resting rigs) paired with full PBR Hero models streamed lazily for Action-Cam capture duels
-- **Full Western Chess (`chess.js`):** legal moves, enemy piece movement/threat-range inspection, castling, en passant, pawn promotion picker, check/checkmate/stalemate/draw, Undo, and New Game confirmation
-- **Clamped Mobile Board Panning:** two-finger pan & pinch-zoom (`DOLLY_PAN`) across the XZ stone arena so edge files (`A`/`H`) never get stuck at screen borders, plus one-tap recenter via `Board` / `Angle` / `Top`
-- **Procedural Dark Souls Audio & Mobile Haptics:** zero-download Web Audio SFX (stone moves, steel cleave impacts, cathedral check gongs, promotion chimes) paired with Android vibration feedback and a compact Mute toggle in the bottom deck
-- **Action-Cam Duels & Burst VFX:** blade-synced slash ribbons, sparks, ground shockwaves, rising ember defeat dissolve clouds, and vertical pawn-promotion ascension pillars
+- **Real CC0 Audio, Gothic BGM & Torch Ambience:** 11 mastered CC0 1.0 audio assets (~422 KB total) with Gothic Cathedral organ & cello BGM, torch/wind ambience, steel sword clashes, stone footsteps, cathedral check bells, and victory/doom tolls — tuned with phone-speaker EQ + compression and Android gesture unlock
+- **Souls Combat Feel ("Juice"):** 72–95 ms hit-stop impact freeze-frames, trauma-damped camera shake, full-width serif `CHECK` / `CHAMPION ASCENDED` / `YOU DIED` / `VICTORY ACHIEVED` banners, landing dust puffs, and zero-skinning idle breathing + selected warrior hover lift
+- **Clamped Mobile Board Panning:** two-finger pan & pinch-zoom (`DOLLY_PAN`) across the XZ stone arena so edge files (`A`/`H`) never clip at screen borders, plus one-tap recenter via `Board` / `Angle` / `Top`
+- **Full Western Chess (`chess.js`):** legal moves, enemy piece movement/threat-range inspection, castling, en passant, pawn promotion picker, Easy/Med/Hard AI, Undo, and New Game confirmation
 
 ## Roadmap
 - [x] Phase 1: Hero King character showcase & GitHub Pages deployment
-- [x] Phase 2A: Full 12-piece roster & seam-safe mobile `gltf-transform` optimization pipeline
-- [x] Phase 2B: Clickable mobile 8×8 HUD mockup & design sign-off
-- [x] Phase 2C: Full playable 8×8 3D Souls Chess (`chess.js`, Easy/Med/Hard AI, marches & Action-Cam capture duels)
-- [x] Phase 2D: Dual-LOD mobile FPS overhaul, distinct roster silhouettes & enemy threat-range highlights
-- [x] Phase 3: Clamped board panning, procedural Souls audio/haptics, and defeat ember / promotion burst VFX
+- [x] Phase 2A–2D: Full 12-piece roster, Dual-LOD mobile FPS overhaul, clickable mobile HUD & playable 8×8 Souls Chess
+- [x] Phase 3: Clamped board panning, procedural haptics, and defeat ember / promotion burst VFX
+- [x] Phase 4A: Real CC0 SFX, gothic BGM & torch ambience, phone-speaker mastering, hit-stop, camera shake, Souls banners & idle breathing
+- [ ] Phase 4B: Title menu, settings panel, piece codex, auto-save/resume, play as Black & 2-player mode
+- [ ] Phase 4C: Cathedral ruins arena, flickering torches, fog & installable offline PWA
 
 ## Local Development
 

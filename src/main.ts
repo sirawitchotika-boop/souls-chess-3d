@@ -20,6 +20,7 @@ interface BoardPiece {
   baseGroup: THREE.Group;
   hitMesh: THREE.Mesh;
   square: Square;
+  phase: number;
 }
 
 interface ActiveAnim {
@@ -67,6 +68,10 @@ const duelKicker = document.getElementById("duelKicker")!;
 const duelCaption = document.getElementById("duelCaption")!;
 const btnSkipDuel = document.getElementById("btnSkipDuel") as HTMLButtonElement;
 
+const soulsBanner = document.getElementById("soulsBanner")!;
+const soulsBannerText = document.getElementById("soulsBannerText")!;
+const soulsBannerSub = document.getElementById("soulsBannerSub")!;
+
 const gameoverOverlay = document.getElementById("gameoverOverlay")!;
 const gameoverTitle = document.getElementById("gameoverTitle")!;
 const gameoverSub = document.getElementById("gameoverSub")!;
@@ -80,6 +85,20 @@ const btnSound = document.getElementById("btnSound") as HTMLButtonElement;
 const promoDialog = document.getElementById("promoDialog") as HTMLDialogElement;
 const newGameDialog = document.getElementById("newGameDialog") as HTMLDialogElement;
 const toastEl = document.getElementById("toast")!;
+
+let bannerTimer: number | null = null;
+function showSoulsBanner(title: string, variant: "check" | "promote", sub = "") {
+  soulsBannerText.textContent = title;
+  soulsBannerSub.textContent = sub;
+  soulsBanner.className = `souls-banner ${variant}`;
+  // Force reflow so letter-spacing spread animation replays cleanly on consecutive checks
+  void soulsBanner.offsetWidth;
+  soulsBanner.classList.add("show");
+  if (bannerTimer !== null) window.clearTimeout(bannerTimer);
+  bannerTimer = window.setTimeout(() => {
+    soulsBanner.classList.remove("show");
+  }, 1650);
+}
 
 let toastTimer: number | null = null;
 function showToast(msg: string) {
@@ -365,7 +384,8 @@ async function boot() {
     root.rotation.y = defaultFacing(side);
     pieceGroup.add(root);
 
-    return { side, type, spec, root, staticModel, baseGroup, hitMesh, square: sq };
+    const phase = (sq.charCodeAt(0) * 1.7 + sq.charCodeAt(1) * 2.3) % (Math.PI * 2);
+    return { side, type, spec, root, staticModel, baseGroup, hitMesh, square: sq, phase };
   };
 
   const removeBoardPiece = (bp: BoardPiece) => {
@@ -569,22 +589,26 @@ async function boot() {
     btnUndo.disabled = chess.history().length === 0 || Boolean(activeAnim);
 
     if (isGameOver && !gameOverDismissed && !activeAnim) {
+      gameoverOverlay.classList.remove("victory", "defeat", "draw");
       gameoverOverlay.classList.add("active");
       if (chess.isCheckmate()) {
         const whiteWon = chess.turn() === "b";
+        gameoverOverlay.classList.add(whiteWon ? "victory" : "defeat");
         gameoverTitle.textContent = whiteWon ? "Victory Achieved" : "You Died";
         gameoverSub.textContent = whiteWon
           ? "Checkmate — The Ashen Order claims the throne."
           : "Checkmate — The Abyssal Legion prevails.";
       } else if (chess.isStalemate()) {
+        gameoverOverlay.classList.add("draw");
         gameoverTitle.textContent = "Stalemate";
         gameoverSub.textContent = "No legal moves remain. Drawn match.";
       } else {
+        gameoverOverlay.classList.add("draw");
         gameoverTitle.textContent = "Match Drawn";
         gameoverSub.textContent = "Draw by repetition, material, or 50-move rule.";
       }
     } else {
-      gameoverOverlay.classList.remove("active");
+      gameoverOverlay.classList.remove("active", "victory", "defeat", "draw");
     }
 
     updateBoardHighlights();
@@ -592,6 +616,7 @@ async function boot() {
 
   const stopDuelVisuals = () => {
     activeDuelVfx = null;
+    sound.setDuelIntensity(false);
     vfxWhite.group.visible = false;
     vfxBlack.group.visible = false;
     vfxWhite.resetCombat();
@@ -711,18 +736,32 @@ async function boot() {
       }
 
       if (!silent) {
+        const isHeavyPiece =
+          move.piece === "r" || move.piece === "q" || move.piece === "k" || move.piece === "n";
+
         if (move.promotion) {
           sound.playPromote();
           burstVfx.triggerPromoteBurst(endPos.x, endPos.z, finalPiece.side);
+          showSoulsBanner("Champion Ascended", "promote", finalPiece.spec.shortName);
+          addCameraShake(0.28);
         } else if (!defender) {
-          sound.playMove();
+          sound.playMove(isHeavyPiece);
+          burstVfx.triggerMoveDust(endPos.x, endPos.z, finalPiece.side);
+          addCameraShake(isHeavyPiece ? 0.14 : 0.06);
         }
 
         if (chess.isGameOver()) {
           const whiteWon = chess.isCheckmate() && chess.turn() === "b";
           sound.playGameOver(whiteWon);
+          addCameraShake(0.36);
         } else if (chess.inCheck()) {
           sound.playCheck();
+          showSoulsBanner(
+            "Check",
+            "check",
+            chess.turn() === "w" ? "Defend Your King" : "Abyssal King Threatened",
+          );
+          addCameraShake(0.26);
         }
       }
 
@@ -793,6 +832,8 @@ async function boot() {
 
     // === CASE 2: CAPTURE DUEL (uses full PBR Hero rigs when Action-Cam is ON!) ===
     const useHeroRigs = actionCamEnabled;
+    const isHeavyCapture =
+      defender.type === "q" || defender.type === "r" || attacker.type === "q" || chess.isCheckmate();
     const atkRig = mountAnimatedRig(attacker, useHeroRigs);
     const defRig = mountAnimatedRig(defender, useHeroRigs);
 
@@ -823,6 +864,7 @@ async function boot() {
     if (actionCamEnabled) {
       controls.enabled = false;
       camLerpTarget = null;
+      sound.setDuelIntensity(true);
       duelKicker.textContent = move.color === "w" ? "Ashen Order Cleave" : "Abyssal Legion Strike";
       duelCaption.textContent = `${attacker.spec.symbol} ${attacker.spec.shortName} strikes ${defender.spec.symbol} ${defender.spec.shortName}`;
       duelHud.classList.add("active");
@@ -847,8 +889,9 @@ async function boot() {
     const finalizeDuel = (silent = false) => {
       if (!silent && !defenderHit) {
         defenderHit = true;
-        sound.playCaptureImpact();
+        sound.playCaptureImpact(isHeavyCapture);
         burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
+        addCameraShake(isHeavyCapture ? 0.52 : 0.34);
       }
       if (actionCamEnabled) {
         camLerpTarget = { pos: savedCamPos, target: savedCamTarget };
@@ -885,6 +928,7 @@ async function boot() {
             atkRig.root.rotation.y = atkFaceYaw;
             defRig.root.rotation.y = defFaceYaw;
             atkRig.play("attack");
+            sound.playSwing();
 
             vfx.resetCombat();
             vfx.group.visible = true;
@@ -910,8 +954,10 @@ async function boot() {
           if (!defenderHit && (clipT >= atkRig.attackImpactTime || phaseT >= 0.55)) {
             defenderHit = true;
             defRig.play("defeat");
-            sound.playCaptureImpact();
+            sound.playCaptureImpact(isHeavyCapture);
             burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
+            triggerHitStop(isHeavyCapture ? 0.095 : 0.072);
+            addCameraShake(isHeavyCapture ? 0.78 : 0.52);
           }
 
           if (defenderHit) {
@@ -1080,6 +1126,7 @@ async function boot() {
   });
 
   canvas.addEventListener("pointerup", (e) => {
+    sound.unlock();
     if (!e.isPrimary) return;
     if (pointerMoved || performance.now() - downTime > 480) return;
 
@@ -1135,6 +1182,9 @@ async function boot() {
       activeAnim = null;
     }
     stopDuelVisuals();
+    soulsBanner.classList.remove("show");
+    hitStopTimer = 0;
+    shakeTrauma = 0;
     chess.reset();
     selectedSquare = null;
     inspectedEnemySquare = null;
@@ -1284,6 +1334,14 @@ async function boot() {
   pool.preloadHeroesInBackground(boardConfigs);
 
   const PAN_LIMIT = 7.4;
+  let hitStopTimer = 0;
+  let shakeTrauma = 0;
+  const triggerHitStop = (sec: number) => {
+    hitStopTimer = Math.max(hitStopTimer, sec);
+  };
+  const addCameraShake = (amount: number) => {
+    shakeTrauma = Math.min(1, shakeTrauma + amount);
+  };
 
   // Debug & perf telemetry hook
   (window as unknown as Record<string, unknown>).__soulsChess = {
@@ -1304,6 +1362,7 @@ async function boot() {
       controls.target.set(x, y, z);
     },
     sound,
+    getJuiceState: () => ({ hitStopTimer, shakeTrauma }),
     getRenderInfo: () => ({
       triangles: renderer.info.render.triangles,
       calls: renderer.info.render.calls,
@@ -1349,13 +1408,34 @@ async function boot() {
       }
     }
 
-    if (activeAnim) {
-      activeAnim.update(dt, elapsedSec);
+    // Brief Souls impact freeze-frame (hit-stop): pauses combatants on contact while sparks & shake explode
+    const frozenByHitStop = hitStopTimer > 0;
+    if (frozenByHitStop) {
+      hitStopTimer = Math.max(0, hitStopTimer - dt);
+    } else {
+      if (activeAnim) {
+        activeAnim.update(dt, elapsedSec);
+      }
+
+      // ONLY animate the 1-2 active marching/dueling rigs (ZERO bone updates on resting board pieces!)
+      for (const rig of liveAnimatedRigs) {
+        rig.update(dt);
+      }
     }
 
-    // ONLY animate the 1-2 active marching/dueling rigs (ZERO bone updates on resting board pieces!)
-    for (const rig of liveAnimatedRigs) {
-      rig.update(dt);
+    // Zero-skinning idle breathing sway + selected warrior ready-lift across resting static pieces
+    const liftLerp = Math.min(1, dt * 11.0);
+    for (const bp of piecesBySquare.values()) {
+      if (!bp.root.visible) continue;
+      bp.staticModel.scale.y = 1 + Math.sin(elapsedSec * 2.15 + bp.phase) * 0.013;
+      bp.staticModel.rotation.z = Math.sin(elapsedSec * 1.35 + bp.phase) * 0.010;
+      const targetY =
+        selectedSquare === bp.square && !activeAnim
+          ? 0.17 + Math.sin(elapsedSec * 4.6) * 0.035
+          : 0;
+      if (Math.abs(bp.root.position.y - targetY) > 0.0005) {
+        bp.root.position.y += (targetY - bp.root.position.y) * liftLerp;
+      }
     }
 
     if (activeDuelVfx) {
@@ -1376,7 +1456,25 @@ async function boot() {
 
     burstVfx.update(dt);
     updateEffects(elapsedSec);
-    renderer.render(scene, camera);
+
+    // Trauma-damped camera shake applied purely around render so OrbitControls target/position never drift
+    if (shakeTrauma > 0.002) {
+      const mag = shakeTrauma * shakeTrauma * (activeAnim && actionCamEnabled ? 0.24 : 0.34);
+      const sx = Math.sin(elapsedSec * 67.0) * mag;
+      const sy = Math.cos(elapsedSec * 83.0) * mag * 0.72;
+      const sz = Math.sin(elapsedSec * 53.0 + 1.4) * mag;
+      camera.position.x += sx;
+      camera.position.y += sy;
+      camera.position.z += sz;
+      renderer.render(scene, camera);
+      camera.position.x -= sx;
+      camera.position.y -= sy;
+      camera.position.z -= sz;
+      shakeTrauma = Math.max(0, shakeTrauma - dt * 2.4);
+    } else {
+      shakeTrauma = 0;
+      renderer.render(scene, camera);
+    }
   };
 
   requestAnimationFrame(tick);

@@ -19,6 +19,7 @@ interface BurstParticle {
 
 export interface BoardBurstVFX {
   group: THREE.Group;
+  triggerMoveDust: (x: number, z: number, side: PieceSide) => void;
   triggerDefeatBurst: (x: number, z: number, fallenSide: PieceSide) => void;
   triggerPromoteBurst: (x: number, z: number, side: PieceSide) => void;
   update: (dt: number) => void;
@@ -134,6 +135,34 @@ export function createBoardBurstVFX(): BoardBurstVFX {
 
   return {
     group,
+
+    triggerMoveDust(x, z, side) {
+      group.visible = true;
+      if (side === "white") {
+        c1.setHex(0xdfd3be);
+        c2.setHex(0xf2a54a);
+      } else {
+        c1.setHex(0xb8c7da);
+        c2.setHex(0x4b94e6);
+      }
+      for (let i = 0; i < 16; i++) {
+        const ang = (i / 16) * Math.PI * 2 + Math.random() * 0.35;
+        const rad = 0.28 + Math.random() * 0.24;
+        const spd = 0.45 + Math.random() * 0.65;
+        cMix.copy(c1).lerp(c2, Math.random() * 0.45);
+        spawn(
+          x + Math.cos(ang) * rad,
+          0.08 + Math.random() * 0.14,
+          z + Math.sin(ang) * rad,
+          Math.cos(ang) * spd,
+          0.32 + Math.random() * 0.55,
+          Math.sin(ang) * spd,
+          0.32 + Math.random() * 0.24,
+          0.08 + Math.random() * 0.06,
+          cMix,
+        );
+      }
+    },
 
     triggerDefeatBurst(x, z, fallenSide) {
       group.visible = true;

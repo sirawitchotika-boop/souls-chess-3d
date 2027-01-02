@@ -3,7 +3,7 @@ import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 
-export type AnimName = "idle" | "move" | "attack" | "defeat";
+export type AnimName = "idle" | "move" | "charge" | "attack" | "follow" | "hit" | "defeat";
 export type GraphicsTier = "high" | "low";
 
 export interface WeaponAttachConfig {
@@ -307,33 +307,48 @@ function buildRigInstance(
   });
   root.add(model);
 
-  // Bind animations
+  // Bind animations (including 3-beat cinema choreography & defender impact recoil)
   const mixer = new THREE.AnimationMixer(model);
   const animMap: Record<AnimName, THREE.AnimationClip> = {
     idle: normalizeTrackNames(rawClips.idle, boneSet),
     move: normalizeTrackNames(rawClips.move, boneSet),
+    charge: normalizeTrackNames(rawClips.charge, boneSet),
     attack: normalizeTrackNames(rawClips.attack, boneSet),
+    follow: normalizeTrackNames(rawClips.follow, boneSet),
+    hit: normalizeTrackNames(rawClips.hit, boneSet),
     defeat: normalizeTrackNames(rawClips.defeat, boneSet),
   };
 
   const actions: Record<AnimName, THREE.AnimationAction> = {
     idle: mixer.clipAction(animMap.idle),
     move: mixer.clipAction(animMap.move),
+    charge: mixer.clipAction(animMap.charge),
     attack: mixer.clipAction(animMap.attack),
+    follow: mixer.clipAction(animMap.follow),
+    hit: mixer.clipAction(animMap.hit),
     defeat: mixer.clipAction(animMap.defeat),
   };
   actions.idle.setLoop(THREE.LoopRepeat, Infinity);
   actions.move.setLoop(THREE.LoopRepeat, Infinity);
   actions.move.timeScale = 0.72; // Heavy armored combat march cadence
+  actions.charge.setLoop(THREE.LoopOnce, 1);
+  actions.charge.clampWhenFinished = true;
   actions.attack.setLoop(THREE.LoopOnce, 1);
   actions.attack.clampWhenFinished = true;
+  actions.follow.setLoop(THREE.LoopOnce, 1);
+  actions.follow.clampWhenFinished = true;
+  actions.hit.setLoop(THREE.LoopOnce, 1);
+  actions.hit.clampWhenFinished = true;
   actions.defeat.setLoop(THREE.LoopOnce, 1);
   actions.defeat.clampWhenFinished = true;
 
   const durations: Record<AnimName, number> = {
     idle: animMap.idle.duration,
     move: animMap.move.duration,
+    charge: animMap.charge.duration,
     attack: animMap.attack.duration,
+    follow: animMap.follow.duration,
+    hit: animMap.hit.duration,
     defeat: animMap.defeat.duration,
   };
 
@@ -693,7 +708,9 @@ function buildRigInstance(
   const play = (name: AnimName, timeOverride?: number) => {
     const next = actions[name];
     const prev = actions[currentAnim];
-    const shouldStart = name !== currentAnim || timeOverride !== undefined || name === "attack";
+    const isOneShot =
+      name === "attack" || name === "charge" || name === "follow" || name === "hit";
+    const shouldStart = name !== currentAnim || timeOverride !== undefined || isOneShot;
     if (shouldStart) {
       if (timeOverride !== undefined) {
         if (prev && prev !== next) prev.stop();
@@ -708,6 +725,12 @@ function buildRigInstance(
           next.timeScale = attackSpeedAt(0);
         } else if (name === "move") {
           next.timeScale = 0.72;
+        } else if (name === "charge") {
+          next.timeScale = 1.24;
+        } else if (name === "hit") {
+          next.timeScale = 1.32;
+        } else if (name === "follow") {
+          next.timeScale = 1.08;
         } else {
           next.timeScale = 1;
         }
@@ -716,7 +739,12 @@ function buildRigInstance(
         next.setEffectiveWeight(1);
         next.play();
         if (prev && prev !== next && prev.isRunning()) {
-          const fadeDur = name === "attack" ? 0.065 : 0.14;
+          const fadeDur =
+            name === "attack" || name === "hit"
+              ? 0.065
+              : name === "charge" || name === "follow"
+                ? 0.11
+                : 0.14;
           next.crossFadeFrom(prev, fadeDur, false);
         } else if (prev && prev !== next) {
           prev.stop();
@@ -781,12 +809,15 @@ function buildRigInstance(
 export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
   const loader = createLoader();
 
-  const [charGltf, weaponGltf, idleG, moveG, atkG, defG] = await Promise.all([
+  const [charGltf, weaponGltf, idleG, moveG, chargeG, atkG, followG, hitG, defG] = await Promise.all([
     loader.loadAsync(cfg.modelUrl),
     loader.loadAsync(cfg.weapon.url),
     loader.loadAsync(cfg.animUrls.idle),
     loader.loadAsync(cfg.animUrls.move),
+    loader.loadAsync(cfg.animUrls.charge),
     loader.loadAsync(cfg.animUrls.attack),
+    loader.loadAsync(cfg.animUrls.follow),
+    loader.loadAsync(cfg.animUrls.hit),
     loader.loadAsync(cfg.animUrls.defeat),
   ]);
 
@@ -798,7 +829,10 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
     {
       idle: idleG.animations[0],
       move: moveG.animations[0],
+      charge: chargeG.animations[0],
       attack: atkG.animations[0],
+      follow: followG.animations[0],
+      hit: hitG.animations[0],
       defeat: defG.animations[0],
     },
     0.5,
@@ -980,10 +1014,21 @@ export function createRigPool(): RigPool {
     const rawClips: Record<AnimName, THREE.AnimationClip> = {
       idle: animCache.get(cfg.animUrls.idle)!,
       move: animCache.get(cfg.animUrls.move)!,
+      charge: animCache.get(cfg.animUrls.charge)!,
       attack: animCache.get(cfg.animUrls.attack)!,
+      follow: animCache.get(cfg.animUrls.follow)!,
+      hit: animCache.get(cfg.animUrls.hit)!,
       defeat: animCache.get(cfg.animUrls.defeat)!,
     };
-    if (!rawClips.idle || !rawClips.move || !rawClips.attack || !rawClips.defeat) {
+    if (
+      !rawClips.idle ||
+      !rawClips.move ||
+      !rawClips.charge ||
+      !rawClips.attack ||
+      !rawClips.follow ||
+      !rawClips.hit ||
+      !rawClips.defeat
+    ) {
       throw new Error(`Animation clip not preloaded for ${cfg.name}`);
     }
 

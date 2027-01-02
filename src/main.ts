@@ -24,6 +24,11 @@ import {
 } from "./game/MatchStorage";
 import { createSoundFX } from "./audio/SoundFX";
 import { createGameHub, type GameHub } from "./ui/GameHub";
+import {
+  startCinematicDuel,
+  type ActiveDuelHandle,
+  type DuelStateSnapshot,
+} from "./scene/DuelDirector";
 
 type ActionCamMode = "all" | "major" | "off";
 
@@ -421,7 +426,9 @@ async function boot() {
   let promoArmedAt = 0;
   let aiTimer: number | null = null;
   let aiThinking = false;
+  const baseFov = camera.fov;
   let activeAnim: ActiveAnim | null = null;
+  let activeDuel: ActiveDuelHandle | null = null;
   let activeDuelVfx: {
     side: PieceSide;
     rig: LoadedKing;
@@ -751,6 +758,7 @@ async function boot() {
   };
 
   const stopDuelVisuals = () => {
+    activeDuel = null;
     activeDuelVfx = null;
     sound.setDuelIntensity(false);
     vfxWhite.group.visible = false;
@@ -759,6 +767,10 @@ async function boot() {
     vfxBlack.resetCombat();
     duelHud.classList.remove("active");
     hub?.setDuelOverlayActive(false);
+    if (Math.abs(camera.fov - baseFov) > 0.01) {
+      camera.fov = baseFov;
+      camera.updateProjectionMatrix();
+    }
     boardCam.enabled = !hub || hub.getMode() !== "title";
   };
 
@@ -983,7 +995,7 @@ async function boot() {
       return;
     }
 
-    // === CASE 2: CAPTURE DUEL (uses full PBR Hero rigs when Action-Cam triggers!) ===
+    // === CASE 2: CAPTURE DUEL (uses 3-Beat 3-Cut DuelDirector w/ Hero rigs when Action-Cam triggers!) ===
     const useActionCam =
       actionCamMode === "all" ||
       (actionCamMode === "major" && (defender.type !== "p" || chess.inCheck() || chess.isCheckmate()));
@@ -1000,34 +1012,14 @@ async function boot() {
 
     const atkRig = mountAnimatedRig(attacker, useHeroRigs);
     const defRig = mountAnimatedRig(defender, useHeroRigs);
-
-    const dirToDef = new THREE.Vector3().subVectors(endPos, startPos);
-    const totalDist = Math.max(0.01, dirToDef.length());
-    dirToDef.divideScalar(totalDist);
-    const strikeDist = Math.min(1.52, totalDist * 0.72);
-    const strikePos = new THREE.Vector3().copy(endPos).addScaledVector(dirToDef, -strikeDist);
-
     const defPos = squareToWorld(captureSq!);
-    const atkFaceYaw = Math.atan2(defPos.x - strikePos.x, defPos.z - strikePos.z);
-    const defFaceYaw = Math.atan2(strikePos.x - defPos.x, strikePos.z - defPos.z);
-    const defStartYaw = defRig.root.rotation.y;
-
-    const savedCamPose = boardCam.savePose();
-    const savedCamPos = camera.position.clone();
-    const savedCamTarget = boardCam.target.clone();
-    const duelLookTarget = boardCam.target.clone();
-
-    const duelMid = new THREE.Vector3().addVectors(strikePos, defPos).multiplyScalar(0.5);
-    const sidePerp = new THREE.Vector3(-dirToDef.z, 0, dirToDef.x);
-    if (sidePerp.z < 0) sidePerp.negate();
-    const duelCamPos = new THREE.Vector3()
-      .copy(duelMid)
-      .addScaledVector(sidePerp, 3.85)
-      .addScaledVector(dirToDef, -1.05);
-    duelCamPos.y = 2.05;
-    const duelCamTarget = new THREE.Vector3(duelMid.x, 1.05, duelMid.z);
+    const vfx = attacker.side === "white" ? vfxWhite : vfxBlack;
 
     if (useActionCam) {
+      const savedCamPose = boardCam.savePose();
+      const savedCamPos = camera.position.clone();
+      const savedCamTarget = boardCam.target.clone();
+
       boardCam.enabled = false;
       boardCam.cancelLerp();
       sound.setDuelIntensity(true);
@@ -1035,12 +1027,66 @@ async function boot() {
       duelCaption.textContent = `${attacker.spec.symbol} ${attacker.spec.shortName} strikes ${defender.spec.symbol} ${defender.spec.shortName}`;
       duelHud.classList.add("active");
       hub?.setDuelOverlayActive(true);
+
+      const duel = startCinematicDuel({
+        camera,
+        baseFov,
+        attackerSide: attacker.side,
+        defenderSide: defender.side,
+        attackerType: attacker.type,
+        attackerHeight: attacker.spec.targetHeight,
+        atkRig,
+        defRig,
+        startPos,
+        defPos,
+        claimPos: endPos,
+        finalYaw,
+        isHeavy: isHeavyCapture,
+        atkVoice,
+        defVoice,
+        stepWeight,
+        vfx,
+        burstVfx,
+        sound,
+        savedCamPos,
+        savedCamTarget,
+        callbacks: {
+          onHitStop: triggerHitStop,
+          onSlowMo: triggerSlowMo,
+          onFovPunch: punchCameraFov,
+          onShake: addCameraShake,
+          onImpactFlash: triggerImpactFlash,
+          onDefenderDissolved: () => {
+            activeRigGroup.remove(defRig.root);
+            liveAnimatedRigs.delete(defRig);
+            removeBoardPiece(defender);
+          },
+          onComplete: (silent) => {
+            boardCam.lerpToPose(savedCamPose);
+            finishMoveCommon(silent);
+          },
+        },
+      });
+      activeDuel = duel;
+      activeDuelVfx = duel.getActiveVfxTarget();
+      activeAnim = duel;
+      updateHud();
+      return;
     }
 
-    const approachDur = useActionCam
-      ? Math.max(0.32, Math.min(0.68, totalDist * 0.08))
-      : Math.max(0.24, Math.min(0.42, totalDist * 0.055));
-    const claimDur = useActionCam ? 0.34 : 0.22;
+    // === FAST MODE / NON-MAJOR CAPTURE (bypasses 3-cut cinema camera) ===
+    const dirToDef = new THREE.Vector3().subVectors(endPos, startPos);
+    const totalDist = Math.max(0.01, dirToDef.length());
+    dirToDef.divideScalar(totalDist);
+    const strikeDist = Math.min(1.52, totalDist * 0.72);
+    const strikePos = new THREE.Vector3().copy(endPos).addScaledVector(dirToDef, -strikeDist);
+
+    const atkFaceYaw = Math.atan2(defPos.x - strikePos.x, defPos.z - strikePos.z);
+    const defFaceYaw = Math.atan2(strikePos.x - defPos.x, strikePos.z - defPos.z);
+    const defStartYaw = defRig.root.rotation.y;
+
+    const approachDur = Math.max(0.24, Math.min(0.42, totalDist * 0.055));
+    const claimDur = 0.22;
 
     let phase: "approach" | "strike" | "claim" = "approach";
     let phaseT = 0;
@@ -1050,9 +1096,7 @@ async function boot() {
     const startYaw = atkRig.root.rotation.y;
     atkRig.play("move");
 
-    const vfx = attacker.side === "white" ? vfxWhite : vfxBlack;
-
-    const finalizeDuel = (silent = false) => {
+    const finalizeFastCapture = (silent = false) => {
       if (!silent && !defenderHit) {
         defenderHit = true;
         sound.playCaptureImpact(isHeavyCapture);
@@ -1060,9 +1104,6 @@ async function boot() {
         vfx.triggerEpicImpact(defPos.x, 1.05, defPos.z, atkFaceYaw, isHeavyCapture, attacker.type);
         burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
         addCameraShake(isHeavyCapture ? 0.52 : 0.34);
-      }
-      if (useActionCam) {
-        boardCam.lerpToPose(savedCamPose);
       }
       finishMoveCommon(silent);
     };
@@ -1087,12 +1128,6 @@ async function boot() {
           );
           atkRig.root.rotation.y = lerpAngle(startYaw, atkFaceYaw, Math.min(1, p * 3.5));
           defRig.root.rotation.y = lerpAngle(defStartYaw, defFaceYaw, e);
-
-          if (useActionCam) {
-            camera.position.lerp(duelCamPos, Math.min(1, dt * 6.5));
-            duelLookTarget.lerp(duelCamTarget, Math.min(1, dt * 7.5));
-            camera.lookAt(duelLookTarget);
-          }
 
           if (p >= 1) {
             phase = "strike";
@@ -1119,12 +1154,6 @@ async function boot() {
         }
 
         if (phase === "strike") {
-          if (useActionCam) {
-            camera.position.lerp(duelCamPos, Math.min(1, dt * 6.0));
-            duelLookTarget.lerp(duelCamTarget, Math.min(1, dt * 6.5));
-            camera.lookAt(duelLookTarget);
-          }
-
           const clipT = atkRig.getClipTime();
           if (!defenderHit && (clipT >= atkRig.attackImpactTime || phaseT >= 0.95)) {
             defenderHit = true;
@@ -1132,7 +1161,6 @@ async function boot() {
             sound.playCaptureImpact(isHeavyCapture);
             sound.playDefeatVoice(defVoice);
 
-            // Signature class-unique movie impact burst: Bishop Smite & Rook Seismic Crater anchor directly on defender tile
             const bladeLine = atkRig.getBladeWorldLine();
             const isGroundTargeted = attacker.type === "b" || attacker.type === "r";
             const hitX = isGroundTargeted ? defPos.x : (bladeLine.tip.x + defPos.x) * 0.5;
@@ -1142,28 +1170,19 @@ async function boot() {
             const hitZ = isGroundTargeted ? defPos.z : (bladeLine.tip.z + defPos.z) * 0.5;
             vfx.triggerEpicImpact(hitX, hitY, hitZ, atkFaceYaw, isHeavyCapture, attacker.type);
             burstVfx.triggerDefeatBurst(defPos.x, defPos.z, defender.side);
-            if (useActionCam) {
-              triggerImpactFlash(attacker.side);
-              triggerSlowMo(isHeavyCapture ? 0.30 : 0.22);
-              punchCameraFov(isHeavyCapture ? 7.5 : 4.8);
-            }
-            triggerHitStop(isHeavyCapture ? 0.095 : 0.075);
-            addCameraShake(isHeavyCapture ? 0.80 : 0.54);
+            triggerHitStop(isHeavyCapture ? 0.08 : 0.06);
+            addCameraShake(isHeavyCapture ? 0.65 : 0.42);
           }
 
           if (defenderHit) {
             postHitT += dt;
-            if (postHitT > 0.42) {
-              const sink = Math.min(1, (postHitT - 0.42) / 0.36);
+            if (postHitT > 0.28) {
+              const sink = Math.min(1, (postHitT - 0.28) / 0.26);
               defRig.root.position.y = -sink * 1.45;
             }
           }
 
-          const strikeDone = useActionCam
-            ? (atkRig.isAttackComplete() && postHitT >= 0.72) || phaseT >= 1.85
-            : (defenderHit && postHitT >= 0.38) || phaseT >= 1.05;
-
-          if (strikeDone) {
+          if ((defenderHit && postHitT >= 0.38) || phaseT >= 1.05) {
             phase = "claim";
             phaseT = 0;
             activeDuelVfx = null;
@@ -1185,20 +1204,14 @@ async function boot() {
         );
         atkRig.root.rotation.y = lerpAngle(atkFaceYaw, finalYaw, e);
 
-        if (useActionCam) {
-          camera.position.lerp(savedCamPos, Math.min(1, dt * 5.2));
-          duelLookTarget.lerp(savedCamTarget, Math.min(1, dt * 5.2));
-          camera.lookAt(duelLookTarget);
-        }
-
         if (p >= 1) {
-          finalizeDuel(false);
+          finalizeFastCapture(false);
           return true;
         }
         return false;
       },
       skip(silent = false) {
-        finalizeDuel(silent);
+        finalizeFastCapture(silent);
       },
     };
     updateHud();
@@ -1375,7 +1388,6 @@ async function boot() {
     }
   });
 
-  const baseFov = camera.fov;
   let hitStopTimer = 0;
   let slowMoTimer = 0;
   let slowMoDuration = 0.28;
@@ -1502,14 +1514,11 @@ async function boot() {
     const atkVoice = getPieceVoiceArchetype(side, piece);
     const defVoice = getPieceVoiceArchetype(oppSide, piece);
     const stepWeight = getPieceStepWeight(piece);
-    const isKnight = piece === "n";
 
     const startPos = new THREE.Vector3(-1.55, 0, 1.05);
     const defPos = new THREE.Vector3(1.08, 0, -0.72);
-    const dirToDef = new THREE.Vector3().subVectors(defPos, startPos).normalize();
-    const strikePos = new THREE.Vector3().copy(defPos).addScaledVector(dirToDef, -1.48);
-    const atkFaceYaw = Math.atan2(defPos.x - strikePos.x, defPos.z - strikePos.z);
-    const defFaceYaw = Math.atan2(strikePos.x - defPos.x, strikePos.z - defPos.z);
+    const atkFaceYaw = Math.atan2(defPos.x - startPos.x, defPos.z - startPos.z);
+    const defFaceYaw = Math.atan2(startPos.x - defPos.x, startPos.z - defPos.z);
 
     showcasePair.attackerRoot.visible = false;
     showcasePair.defenderRoot.visible = false;
@@ -1529,17 +1538,8 @@ async function boot() {
     liveAnimatedRigs.add(defRig);
 
     const savedPose = boardCam.savePose();
-    const duelMid = new THREE.Vector3().addVectors(strikePos, defPos).multiplyScalar(0.5);
-    const sidePerp = new THREE.Vector3(-dirToDef.z, 0, dirToDef.x);
-    if (sidePerp.z < 0) sidePerp.negate();
-    const portraitSideDist = camera.aspect < 0.65 ? 5.35 : 3.95;
-    const duelCamPos = new THREE.Vector3()
-      .copy(duelMid)
-      .addScaledVector(sidePerp, portraitSideDist)
-      .addScaledVector(dirToDef, -0.65);
-    duelCamPos.y = camera.aspect < 0.65 ? 2.35 : 2.05;
-    const duelCamTarget = new THREE.Vector3(duelMid.x, 1.05, duelMid.z);
-    const duelLookTarget = boardCam.target.clone();
+    const savedCamPos = camera.position.clone();
+    const savedCamTarget = boardCam.target.clone();
 
     boardCam.enabled = false;
     boardCam.cancelLerp();
@@ -1550,120 +1550,51 @@ async function boot() {
     hub?.setDuelOverlayActive(true);
 
     const vfx = side === "white" ? vfxWhite : vfxBlack;
-    const approachDur = 0.42;
-    let phase: "approach" | "strike" = "approach";
-    let phaseT = 0;
-    let nextStepT = 0.08;
-    let defenderHit = false;
-    let postHitT = 0;
-    atkRig.play("move");
 
-    const finishShowcaseStrike = (silent = false) => {
-      if (!silent && !defenderHit) {
-        defenderHit = true;
-        sound.playCaptureImpact(isHeavy);
-        sound.playDefeatVoice(defVoice);
-        vfx.triggerEpicImpact(defPos.x, 1.05, defPos.z, atkFaceYaw, isHeavy, piece);
-        burstVfx.triggerDefeatBurst(defPos.x, defPos.z, oppSide);
-      }
-      showcaseStriking = false;
-      activeAnim = null;
-      stopDuelVisuals();
-      clearAnimatedRigs();
-      if (showcasePair && hub?.getMode() === "showcase") {
-        showcasePair.attackerRoot.visible = true;
-        showcasePair.defenderRoot.visible = true;
-        boardCam.enabled = true;
-        boardCam.lerpToPose(savedPose);
-        hub.syncShowcaseState(showcasePair.side, showcasePair.piece, false);
-      }
-    };
-
-    activeAnim = {
-      update(dt) {
-        phaseT += dt;
-        if (phase === "approach") {
-          const p = Math.min(1, phaseT / approachDur);
-          const e = smoothstep01(p);
-          if (phaseT >= nextStepT && p < 0.88) {
-            sound.playFootstep(stepWeight);
-            nextStepT += isKnight ? 9.0 : 0.2;
+    const duel = startCinematicDuel({
+      camera,
+      baseFov,
+      attackerSide: side,
+      defenderSide: oppSide,
+      attackerType: piece,
+      attackerHeight: atkSpec.targetHeight,
+      atkRig,
+      defRig,
+      startPos,
+      defPos,
+      isHeavy,
+      atkVoice,
+      defVoice,
+      stepWeight,
+      vfx,
+      burstVfx,
+      sound,
+      savedCamPos,
+      savedCamTarget,
+      callbacks: {
+        onHitStop: triggerHitStop,
+        onSlowMo: triggerSlowMo,
+        onFovPunch: punchCameraFov,
+        onShake: addCameraShake,
+        onImpactFlash: triggerImpactFlash,
+        onComplete: () => {
+          showcaseStriking = false;
+          activeAnim = null;
+          stopDuelVisuals();
+          clearAnimatedRigs();
+          if (showcasePair && hub?.getMode() === "showcase") {
+            showcasePair.attackerRoot.visible = true;
+            showcasePair.defenderRoot.visible = true;
+            boardCam.enabled = true;
+            boardCam.lerpToPose(savedPose);
+            hub.syncShowcaseState(showcasePair.side, showcasePair.piece, false);
           }
-          const arcY = isKnight ? Math.sin(p * Math.PI) * 1.05 : 0;
-          atkRig.root.position.set(
-            THREE.MathUtils.lerp(startPos.x, strikePos.x, e),
-            arcY,
-            THREE.MathUtils.lerp(startPos.z, strikePos.z, e),
-          );
-          camera.position.lerp(duelCamPos, Math.min(1, dt * 6.5));
-          duelLookTarget.lerp(duelCamTarget, Math.min(1, dt * 7.2));
-          camera.lookAt(duelLookTarget);
-
-          if (p >= 1) {
-            phase = "strike";
-            phaseT = 0;
-            atkRig.root.position.set(strikePos.x, 0, strikePos.z);
-            atkRig.play("attack");
-            sound.playSwing();
-            sound.playAttackVoice(atkVoice);
-            vfx.resetCombat();
-            vfx.prepareStrike(piece, defPos.x, defPos.z, atkFaceYaw);
-            vfx.group.visible = true;
-            activeDuelVfx = {
-              side,
-              rig: atkRig,
-              originX: defPos.x,
-              originZ: defPos.z,
-              impactTime: atkRig.attackImpactTime,
-            };
-          }
-          return false;
-        }
-
-        camera.position.lerp(duelCamPos, Math.min(1, dt * 6.0));
-        duelLookTarget.lerp(duelCamTarget, Math.min(1, dt * 6.5));
-        camera.lookAt(duelLookTarget);
-
-        const clipT = atkRig.getClipTime();
-        if (!defenderHit && (clipT >= atkRig.attackImpactTime || phaseT >= 0.95)) {
-          defenderHit = true;
-          defRig.play("defeat");
-          sound.playCaptureImpact(isHeavy);
-          sound.playDefeatVoice(defVoice);
-          const bladeLine = atkRig.getBladeWorldLine();
-          const isGroundTargeted = piece === "b" || piece === "r";
-          const hitX = isGroundTargeted ? defPos.x : (bladeLine.tip.x + defPos.x) * 0.5;
-          const hitY = isGroundTargeted
-            ? 1.05
-            : Math.max(0.85, (bladeLine.base.y + bladeLine.tip.y) * 0.5);
-          const hitZ = isGroundTargeted ? defPos.z : (bladeLine.tip.z + defPos.z) * 0.5;
-          vfx.triggerEpicImpact(hitX, hitY, hitZ, atkFaceYaw, isHeavy, piece);
-          burstVfx.triggerDefeatBurst(defPos.x, defPos.z, oppSide);
-          triggerImpactFlash(side);
-          triggerSlowMo(isHeavy ? 0.30 : 0.22);
-          punchCameraFov(isHeavy ? 7.5 : 4.8);
-          triggerHitStop(isHeavy ? 0.095 : 0.075);
-          addCameraShake(isHeavy ? 0.80 : 0.54);
-        }
-
-        if (defenderHit) {
-          postHitT += dt;
-          if (postHitT > 0.44) {
-            const sink = Math.min(1, (postHitT - 0.44) / 0.36);
-            defRig.root.position.y = -sink * 1.45;
-          }
-        }
-
-        if ((atkRig.isAttackComplete() && postHitT >= 0.78) || phaseT >= 1.95) {
-          finishShowcaseStrike(false);
-          return true;
-        }
-        return false;
+        },
       },
-      skip(silent = false) {
-        finishShowcaseStrike(silent);
-      },
-    };
+    });
+    activeDuel = duel;
+    activeDuelVfx = duel.getActiveVfxTarget();
+    activeAnim = duel;
   };
 
   const exitShowcaseSandbox = (returnTo: "title" | "match") => {
@@ -2324,6 +2255,21 @@ async function boot() {
       };
     },
     skipDuel: () => activeAnim?.skip(),
+    setActionCamMode: (mode: ActionCamMode) => setActionCamMode(mode, false),
+    getDuelState: (): DuelStateSnapshot & { fov: number } => {
+      if (activeDuel) {
+        return { ...activeDuel.getState(), fov: camera.fov };
+      }
+      return {
+        active: false,
+        cut: 0,
+        beatLabel: "Idle",
+        elapsed: 0,
+        defenderState: "ready",
+        desiredFov: baseFov,
+        fov: camera.fov,
+      };
+    },
     getPieceCount: () => piecesBySquare.size,
     getCameraState: () => boardCam.getState(),
     panTargetForTest: (x: number, z: number) => boardCam.panTargetForTest(x, z),
@@ -2340,15 +2286,24 @@ async function boot() {
     applyCameraPreset: (preset: CamPreset, instant = true) => applyCameraPreset(preset, instant),
     getArenaInfo: () => arena.getInfo(),
     tileSize: TILE_SIZE,
+    setTestPaused: (paused: boolean) => {
+      testPaused = paused;
+      if (!paused) lastNow = performance.now();
+    },
     dispose: disposeAll,
   };
 
   let lastNow = performance.now();
   let elapsedSec = 0;
+  let testPaused = false;
 
   const tick = (now: number) => {
     if (disposed) return;
     rafId = requestAnimationFrame(tick);
+    if (testPaused) {
+      lastNow = now;
+      return;
+    }
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
     elapsedSec += dt;
@@ -2359,7 +2314,7 @@ async function boot() {
       boardCam.update(dt);
     }
 
-    // Brief Souls impact freeze-frame (hit-stop) followed by dramatic action-movie slow-mo ramp
+    // Brief Souls impact freeze-frame (95ms hit-stop) followed by 0.22x action-movie slow-mo ramp
     const frozenByHitStop = hitStopTimer > 0;
     if (frozenByHitStop) {
       hitStopTimer = Math.max(0, hitStopTimer - dt);
@@ -2368,7 +2323,7 @@ async function boot() {
       if (slowMoTimer > 0) {
         slowMoTimer = Math.max(0, slowMoTimer - dt);
         const frac = 1 - slowMoTimer / Math.max(0.01, slowMoDuration);
-        const timeScale = 0.24 + 0.76 * (frac * frac);
+        const timeScale = 0.22 + 0.78 * (frac * frac);
         animDt = dt * timeScale;
       }
 
@@ -2402,14 +2357,19 @@ async function boot() {
       showcasePair.defenderStatic.scale.y = 1 + Math.sin(elapsedSec * 2.2 + 1.9) * 0.014;
     }
 
-    // Cinematic camera FOV punch-in springback on strike impact
-    if (fovPunch > 0.02 || Math.abs(camera.fov - baseFov) > 0.02) {
-      const targetFov = baseFov - fovPunch;
-      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 18.0);
+    // Cinematic 3-cut FOV framing + impact FOV punch-in springback
+    const targetBaseFov = activeDuel ? activeDuel.getState().desiredFov : baseFov;
+    if (fovPunch > 0.02 || Math.abs(camera.fov - targetBaseFov) > 0.02) {
+      const targetFov = targetBaseFov - fovPunch;
+      camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 16.0);
       fovPunch *= Math.pow(0.84, dt * 60);
       if (fovPunch < 0.02) fovPunch = 0;
-      if (Math.abs(camera.fov - baseFov) < 0.02 && fovPunch === 0) camera.fov = baseFov;
+      if (Math.abs(camera.fov - targetBaseFov) < 0.02 && fovPunch === 0) camera.fov = targetBaseFov;
       camera.updateProjectionMatrix();
+    }
+
+    if (activeDuel) {
+      activeDuelVfx = activeDuel.getActiveVfxTarget();
     }
 
     if (activeDuelVfx) {

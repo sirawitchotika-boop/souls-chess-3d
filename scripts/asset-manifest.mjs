@@ -32,15 +32,31 @@ export const ANIMATION_ASSETS = [
   "great_sword_idle",
   "sword_and_shield_idle",
   "magic_idle",
+  "fight_idle",
   "sword_and_shield_run",
+  // Beat 1 anticipation / charge clips
+  "great_sword_power_up",
+  "sword_and_shield_power_up",
+  "summon_spell",
+  "roar",
+  "taunt",
+  "sword_and_shield_block",
+  // Beat 2 signature attack clips
   "great_sword_slash",
   "great_sword_spin_attack",
   "great_sword_jump_attack",
   "heavy_weapon_swing",
   "magic_2h_slam",
+  "magic_2h_beam",
   "magic_1h_upward",
   "sword_and_shield_slash",
   "thrust_slash",
+  // Beat 3 heroic follow-through clips
+  "pointing_forward",
+  "dismissing_gesture",
+  "salute",
+  // Defender impact recoil & defeat clips
+  "hit_reaction",
   "falling_back_death",
   "standing_death",
 ];

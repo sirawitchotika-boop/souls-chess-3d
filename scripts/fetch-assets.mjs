@@ -74,7 +74,9 @@ async function main() {
 
   const force = process.argv.includes("--force");
   if (!force && hasCachedOptimizedAssets()) {
-    console.log("[ok]   All 12 optimized characters, 11 animations, and 10 weapons already present.");
+    console.log(
+      `[ok]   All ${CHARACTER_ASSETS.length} optimized characters, ${ANIMATION_ASSETS.length} animations, and ${WEAPON_ASSETS.length} weapons already present.`,
+    );
     return;
   }
 

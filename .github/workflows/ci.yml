@@ -3,7 +3,8 @@ name: CI
 on:
   pull_request:
     paths-ignore:
-      - "README.md"
+      - "**/*.md"
+      - "docs/**"
 
 permissions:
   contents: read

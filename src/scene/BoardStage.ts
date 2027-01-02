@@ -650,10 +650,74 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     createPieceBase,
     getBaseTopY,
     dispose() {
-      dangerTileGeo.dispose();
-      dangerTileTex.dispose();
-      dangerTileMat.dispose();
-      envTex.dispose();
+      const disposedGeos = new Set<THREE.BufferGeometry>([
+        floor.geometry,
+        boardPlinth.geometry,
+        trimGeo,
+        fileStrip.geometry,
+        rankStrip.geometry,
+        tileGeo,
+        frameGeo,
+        checkGeo,
+        quietDotGeo,
+        capRingGeo,
+        dangerTileGeo,
+        shadowQuadGeo,
+        kingTier1Geo,
+        kingTier2Geo,
+        kingRingGeo,
+        queenTier1Geo,
+        queenTier2Geo,
+        queenRingGeo,
+        rookBaseGeo,
+        rookTrimGeo,
+        minorDiscGeo,
+        minorRingGeo,
+        pawnDiscGeo,
+        pawnRingGeo,
+        emblemGeo,
+      ]);
+      const disposedMats = new Set<THREE.Material>([
+        floorMat,
+        plinthMat,
+        trimMat,
+        fileMat,
+        rankMat,
+        lightMat,
+        darkMat,
+        selectedMat,
+        enemySelectedMat,
+        lastMat,
+        checkMat,
+        quietDotMat,
+        capRingMat,
+        enemyDotMat,
+        enemyThreatMat,
+        dangerTileMat,
+        contactShadowMat,
+        whiteStoneMat,
+        blackStoneMat,
+        whiteTrimMat,
+        blackTrimMat,
+      ]);
+      const disposedTex = new Set<THREE.Texture>([
+        envTex,
+        fileTex,
+        rankTex,
+        lightTex,
+        darkTex,
+        dangerTileTex,
+        contactShadowTex,
+      ]);
+      for (const mat of emblemMats.values()) {
+        if (mat.map) disposedTex.add(mat.map);
+        disposedMats.add(mat);
+      }
+      emblemMats.clear();
+      disposedGeos.forEach((g) => g.dispose());
+      disposedMats.forEach((m) => m.dispose());
+      disposedTex.forEach((t) => t.dispose());
+      scene.environment = null;
       renderer.dispose();
     },
   };

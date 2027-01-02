@@ -26,6 +26,7 @@ export interface VFXHandle {
     customImpactTime?: number,
     cameraQuat?: THREE.Quaternion,
   ) => void;
+  dispose: () => void;
 }
 
 const TRAIL_MAX_RINGS = 28;
@@ -1562,6 +1563,22 @@ export function createCombatVFX(side: "white" | "black"): VFXHandle {
       ptGeo.attributes.aColor.needsUpdate = true;
       ptGeo.attributes.aSize.needsUpdate = true;
       ptGeo.attributes.aAlpha.needsUpdate = true;
+    },
+
+    dispose() {
+      group.removeFromParent();
+      const geos = new Set<THREE.BufferGeometry>();
+      const mats = new Set<THREE.Material>();
+      group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh | THREE.Points | THREE.Line;
+        if (mesh.geometry) geos.add(mesh.geometry);
+        if (mesh.material) {
+          if (Array.isArray(mesh.material)) mesh.material.forEach((m) => mats.add(m));
+          else mats.add(mesh.material);
+        }
+      });
+      geos.forEach((g) => g.dispose());
+      mats.forEach((m) => m.dispose());
     },
   };
 }

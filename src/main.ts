@@ -149,6 +149,10 @@ const camModeHint = document.getElementById("camModeHint")!;
 const btnTestAudio = document.getElementById("btnTestAudio") as HTMLButtonElement;
 const btnCloseSettings = document.getElementById("btnCloseSettings") as HTMLButtonElement;
 const toastEl = document.getElementById("toast")!;
+const titleOverlay = document.getElementById("titleOverlay")!;
+const btnTitleContinue = document.getElementById("btnTitleContinue") as HTMLButtonElement;
+const titleContinueMeta = document.getElementById("titleContinueMeta")!;
+const btnTitleNew = document.getElementById("btnTitleNew") as HTMLButtonElement;
 
 let bannerTimer: number | null = null;
 function showSoulsBanner(title: string, variant: "check" | "promote", sub = "") {
@@ -416,6 +420,9 @@ async function boot() {
   const syncDifficultyUI = () => {
     document.querySelectorAll<HTMLButtonElement>(".ai-btn").forEach((b) => {
       b.setAttribute("aria-pressed", String(b.dataset.ai === aiDifficulty));
+    });
+    document.querySelectorAll<HTMLButtonElement>("[data-title-ai]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.titleAi === aiDifficulty));
     });
   };
   syncDifficultyUI();
@@ -1760,8 +1767,10 @@ async function boot() {
     }
   };
   resize();
+  let resizeObserver: ResizeObserver | null = null;
   if ("ResizeObserver" in window) {
-    new ResizeObserver(resize).observe(stageEl);
+    resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(stageEl);
   }
   window.addEventListener("resize", resize);
 
@@ -1772,11 +1781,75 @@ async function boot() {
   loaderEl.style.display = "none";
   pool.preloadHeroesInBackground(boardConfigs);
 
-  if (resumedFromSave) {
+  // === Atmospheric Dark Souls Title Overlay (bypassed when ?fen= is set) ===
+  let titleDismissTimer: number | null = null;
+  const formatDiffShort = (d: AIDifficulty) => (d === "easy" ? "Easy" : d === "medium" ? "Med" : "Hard");
+
+  const updateTitleContinueMeta = () => {
+    titleContinueMeta.textContent = `Move ${chess.moveNumber()} · ${formatDiffShort(aiDifficulty)} AI`;
+  };
+
+  const dismissTitleOverlay = () => {
+    if (titleOverlay.hidden) return;
+    titleOverlay.classList.add("closing");
+    boardCam.enabled = true;
+    if (titleDismissTimer !== null) window.clearTimeout(titleDismissTimer);
+    titleDismissTimer = window.setTimeout(() => {
+      titleOverlay.hidden = true;
+      titleOverlay.classList.remove("closing");
+      titleDismissTimer = null;
+    }, 320);
+  };
+
+  document.querySelectorAll<HTMLButtonElement>("[data-title-ai]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      sound.unlock();
+      aiDifficulty = btn.dataset.titleAi as AIDifficulty;
+      syncDifficultyUI();
+      if (resumedFromSave) updateTitleContinueMeta();
+      updateHud();
+    });
+  });
+
+  btnTitleContinue.addEventListener("click", () => {
+    sound.unlock();
+    sound.playSelect();
+    persistMatch();
+    dismissTitleOverlay();
     showToast("Match Resumed");
     if (!chess.isGameOver() && chess.turn() === "b") {
       scheduleAIMove();
     }
+  });
+
+  btnTitleNew.addEventListener("click", () => {
+    sound.unlock();
+    sound.playSelect();
+    dismissTitleOverlay();
+    if (resumedFromSave || chess.history().length > 0) {
+      resumedFromSave = false;
+      startNewGame();
+    } else {
+      clearSavedMatch();
+      updateHud();
+    }
+  });
+
+  if (!initialFen) {
+    titleOverlay.hidden = false;
+    titleOverlay.classList.remove("closing");
+    boardCam.enabled = false;
+    if (resumedFromSave) {
+      updateTitleContinueMeta();
+      btnTitleContinue.hidden = false;
+      btnTitleNew.classList.remove("primary");
+    } else {
+      btnTitleContinue.hidden = true;
+      btnTitleNew.classList.add("primary");
+    }
+  } else {
+    titleOverlay.hidden = true;
+    boardCam.enabled = true;
   }
 
   const baseFov = camera.fov;
@@ -1810,6 +1883,36 @@ async function boot() {
     }, 90);
   };
 
+  let rafId = 0;
+  let disposed = false;
+
+  const disposeAll = () => {
+    if (disposed) return;
+    disposed = true;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (aiTimer !== null) window.clearTimeout(aiTimer);
+    if (bannerTimer !== null) window.clearTimeout(bannerTimer);
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
+    if (impactFlashTimer !== null) window.clearTimeout(impactFlashTimer);
+    if (titleDismissTimer !== null) window.clearTimeout(titleDismissTimer);
+    resizeObserver?.disconnect();
+    window.removeEventListener("resize", resize);
+    clearAnimatedRigs();
+    boardCam.dispose();
+    arena.dispose();
+    vfxWhite.dispose();
+    vfxBlack.dispose();
+    burstVfx.dispose();
+    pool.dispose();
+    hitGeo.dispose();
+    hitMat.dispose();
+    stage.dispose();
+  };
+  window.addEventListener("pagehide", disposeAll, { once: true });
+
   // Debug & perf telemetry hook
   (window as unknown as Record<string, unknown>).__soulsChess = {
     chess,
@@ -1824,6 +1927,7 @@ async function boot() {
     toggleDangerZone: () => toggleDangerZone(true),
     openCodex: () => codexDialog.showModal(),
     closeCodex: () => codexDialog.close(),
+    isTitleVisible: () => !titleOverlay.hidden && !titleOverlay.classList.contains("closing"),
     hasSavedMatch,
     getSavedMatch: loadSavedMatch,
     projectSquareToClient: (sq: Square, yOffset = 0) => {
@@ -1850,13 +1954,15 @@ async function boot() {
     }),
     getArenaInfo: () => arena.getInfo(),
     tileSize: TILE_SIZE,
+    dispose: disposeAll,
   };
 
   let lastNow = performance.now();
   let elapsedSec = 0;
 
   const tick = (now: number) => {
-    requestAnimationFrame(tick);
+    if (disposed) return;
+    rafId = requestAnimationFrame(tick);
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
     elapsedSec += dt;
@@ -1956,7 +2062,7 @@ async function boot() {
     }
   };
 
-  requestAnimationFrame(tick);
+  rafId = requestAnimationFrame(tick);
 }
 
 boot().catch(showErr);

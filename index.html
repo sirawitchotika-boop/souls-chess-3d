@@ -3,8 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="description" content="A Dark Souls-inspired 3D Western Chess game built for mobile browsers with Three.js." />
+  <meta name="theme-color" content="#08070b" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Souls Chess" />
   <title>Souls Chess 3D</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230c0a10'/%3E%3Ctext x='16' y='23' font-size='20' text-anchor='middle' fill='%23f59536'%3E%E2%99%94%3C/text%3E%3C/svg%3E" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <style>
     :root {
       --bg: #08070b;
@@ -1064,8 +1072,169 @@
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+    /* Atmospheric Dark Souls Title Overlay (Press to Begin) */
+    .title-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding:
+        max(1.25rem, env(safe-area-inset-top, 0px))
+        max(1.25rem, env(safe-area-inset-right, 0px))
+        max(1.5rem, env(safe-area-inset-bottom, 0px))
+        max(1.25rem, env(safe-area-inset-left, 0px));
+      background:
+        radial-gradient(ellipse 76% 52% at 50% 42%, rgba(28, 18, 22, 0.52) 0%, rgba(7, 6, 11, 0.88) 70%, rgba(4, 3, 7, 0.96) 100%);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      opacity: 1;
+      transition: opacity 320ms ease;
+    }
+    .title-overlay[hidden] {
+      display: none;
+    }
+    .title-overlay.closing {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .title-inner {
+      width: min(100%, 320px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 0.72rem;
+    }
+    .title-crest {
+      width: 76px;
+      height: 76px;
+      border-radius: 999px;
+      border: 1.5px solid rgba(245, 168, 72, 0.58);
+      box-shadow: 0 0 28px rgba(245, 149, 54, 0.34), 0 10px 26px rgba(0, 0, 0, 0.72);
+      display: block;
+    }
+    .title-eyebrow {
+      margin: 0.15rem 0 0;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: #c9a775;
+    }
+    .title-heading {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: clamp(26px, 7.6vw, 34px);
+      font-weight: 400;
+      letter-spacing: 0.18em;
+      text-indent: 0.18em;
+      text-transform: uppercase;
+      line-height: 1.16;
+      color: #f6e7c9;
+      text-shadow: 0 0 24px rgba(245, 152, 54, 0.48), 0 3px 14px rgba(0, 0, 0, 0.96);
+    }
+    .title-heading span {
+      color: #f5a648;
+    }
+    .title-rule {
+      width: 156px;
+      height: 1px;
+      background: linear-gradient(90deg, transparent 0%, rgba(245, 168, 72, 0.78) 50%, transparent 100%);
+      margin: 0.05rem 0;
+    }
+    .title-prompt {
+      margin: 0;
+      font-family: Georgia, "Times New Roman", serif;
+      font-size: 13px;
+      letter-spacing: 0.18em;
+      text-indent: 0.18em;
+      text-transform: uppercase;
+      color: #e9d9bd;
+      animation: titlePromptBreath 2.8s ease-in-out infinite;
+    }
+    @keyframes titlePromptBreath {
+      0%, 100% { opacity: 0.62; }
+      50% { opacity: 1; }
+    }
+    .title-diff-wrap {
+      width: 100%;
+      max-width: 260px;
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      margin-top: 0.25rem;
+    }
+    .title-diff-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    .title-actions {
+      width: 100%;
+      max-width: 260px;
+      display: flex;
+      flex-direction: column;
+      gap: 0.48rem;
+      margin-top: 0.2rem;
+    }
+    .title-cta {
+      width: 100%;
+      min-block-size: 46px;
+      padding: 0.55rem 0.9rem;
+      border-radius: 0.62rem;
+      border: 1px solid rgba(204, 168, 114, 0.34);
+      background: linear-gradient(180deg, rgba(28, 23, 35, 0.96) 0%, rgba(16, 13, 22, 0.98) 100%);
+      color: #efe3cf;
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.12rem;
+      transition: border-color 150ms ease, background 150ms ease, transform 120ms ease;
+    }
+    .title-cta[hidden] {
+      display: none;
+    }
+    .title-cta:active {
+      transform: scale(0.985);
+    }
+    .title-cta.primary {
+      border-color: rgba(246, 178, 92, 0.88);
+      background: linear-gradient(180deg, rgba(168, 84, 24, 0.96) 0%, rgba(98, 40, 11, 0.98) 100%);
+      color: #fff7e8;
+      box-shadow: 0 0 18px rgba(245, 149, 54, 0.30);
+    }
+    .title-cta:focus-visible {
+      outline: 2px solid var(--ember);
+      outline-offset: 2px;
+    }
+    .title-cta-sub {
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: none;
+      color: rgba(255, 240, 212, 0.82);
+    }
+    .title-footnote {
+      margin: 0.35rem 0 0;
+      font-size: 10.5px;
+      line-height: 1.4;
+      color: var(--text-muted);
+    }
+
     @media (prefers-reduced-motion: reduce) {
-      .toast, .souls-banner, .souls-banner-text, .gameover-overlay, .gameover-title, .mini-pill-btn {
+      .toast, .souls-banner, .souls-banner-text, .gameover-overlay, .gameover-title, .mini-pill-btn, .title-overlay, .title-prompt {
         transition: none !important;
         animation: none !important;
       }
@@ -1357,6 +1526,36 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Atmospheric Dark Souls Title Overlay (bypassed when ?fen= is set; first tap unlocks WebAudio BGM) -->
+  <div class="title-overlay" id="titleOverlay" role="dialog" aria-modal="true" aria-labelledby="titleHeading" hidden>
+    <div class="title-inner">
+      <img src="./icons/icon-192.png" alt="" class="title-crest" width="76" height="76" />
+      <p class="title-eyebrow">Ashen Order · Abyssal Legion</p>
+      <h1 class="title-heading" id="titleHeading">Souls Chess <span>3D</span></h1>
+      <div class="title-rule" aria-hidden="true"></div>
+      <p class="title-prompt">Press to Begin</p>
+
+      <div class="title-diff-wrap">
+        <span class="title-diff-label">AI Difficulty</span>
+        <div class="seg-group" role="group" aria-label="Select AI difficulty">
+          <button type="button" class="seg-btn" data-title-ai="easy" aria-pressed="false">Easy</button>
+          <button type="button" class="seg-btn" data-title-ai="medium" aria-pressed="true">Med</button>
+          <button type="button" class="seg-btn" data-title-ai="hard" aria-pressed="false">Hard</button>
+        </div>
+      </div>
+
+      <div class="title-actions">
+        <button type="button" class="title-cta primary" id="btnTitleContinue" hidden>
+          <span>Continue Match</span>
+          <span class="title-cta-sub" id="titleContinueMeta">Move 1 · Med AI</span>
+        </button>
+        <button type="button" class="title-cta primary" id="btnTitleNew">New Game</button>
+      </div>
+
+      <p class="title-footnote">1-Finger Pan · 2-Finger Twist &amp; Pinch · Cathedral Organ BGM</p>
+    </div>
+  </div>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

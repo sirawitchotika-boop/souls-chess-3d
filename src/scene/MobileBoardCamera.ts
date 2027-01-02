@@ -42,6 +42,7 @@ export interface MobileBoardCamera {
     enabled: boolean;
   };
   update: (dt: number) => void;
+  dispose: () => void;
 }
 
 function wrapAngle(a: number): number {
@@ -190,9 +191,10 @@ export function createMobileBoardCamera(opts: MobileBoardCameraOptions): MobileB
     state.vz = moveZ * 0.55;
   };
 
-  domElement.addEventListener("contextmenu", (e) => e.preventDefault());
+  const onContextMenu = (e: Event) => e.preventDefault();
+  domElement.addEventListener("contextmenu", onContextMenu);
 
-  domElement.addEventListener("pointerdown", (e) => {
+  const onPointerDown = (e: PointerEvent) => {
     onGestureUnlock?.();
     if (!enabled) return;
     domElement.setPointerCapture(e.pointerId);
@@ -224,9 +226,10 @@ export function createMobileBoardCamera(opts: MobileBoardCameraOptions): MobileB
       accumTwist = 0;
       accumTilt = 0;
     }
-  });
+  };
+  domElement.addEventListener("pointerdown", onPointerDown);
 
-  domElement.addEventListener("pointermove", (e) => {
+  const onPointerMove = (e: PointerEvent) => {
     if (!enabled || !pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
 
@@ -277,7 +280,8 @@ export function createMobileBoardCamera(opts: MobileBoardCameraOptions): MobileB
       }
       prevTwo = cur;
     }
-  });
+  };
+  domElement.addEventListener("pointermove", onPointerMove);
 
   const handlePointerEnd = (e: PointerEvent) => {
     onGestureUnlock?.();
@@ -312,17 +316,14 @@ export function createMobileBoardCamera(opts: MobileBoardCameraOptions): MobileB
   domElement.addEventListener("pointerup", handlePointerEnd);
   domElement.addEventListener("pointercancel", handlePointerEnd);
 
-  domElement.addEventListener(
-    "wheel",
-    (e) => {
-      if (!enabled) return;
-      e.preventDefault();
-      lerpGoal = null;
-      userHasMoved = true;
-      state.dist = THREE.MathUtils.clamp(state.dist * (1 + e.deltaY * 0.0011), minDist, maxDist);
-    },
-    { passive: false },
-  );
+  const onWheel = (e: WheelEvent) => {
+    if (!enabled) return;
+    e.preventDefault();
+    lerpGoal = null;
+    userHasMoved = true;
+    state.dist = THREE.MathUtils.clamp(state.dist * (1 + e.deltaY * 0.0011), minDist, maxDist);
+  };
+  domElement.addEventListener("wheel", onWheel, { passive: false });
 
   return {
     target,
@@ -408,6 +409,15 @@ export function createMobileBoardCamera(opts: MobileBoardCameraOptions): MobileB
       }
 
       syncCameraTransform();
+    },
+    dispose() {
+      domElement.removeEventListener("contextmenu", onContextMenu);
+      domElement.removeEventListener("pointerdown", onPointerDown);
+      domElement.removeEventListener("pointermove", onPointerMove);
+      domElement.removeEventListener("pointerup", handlePointerEnd);
+      domElement.removeEventListener("pointercancel", handlePointerEnd);
+      domElement.removeEventListener("wheel", onWheel);
+      pointers.clear();
     },
   };
 }

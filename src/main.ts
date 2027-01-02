@@ -23,6 +23,7 @@ import {
   saveMatchState,
 } from "./game/MatchStorage";
 import { createSoundFX } from "./audio/SoundFX";
+import { createGameHub, type GameHub } from "./ui/GameHub";
 
 type ActionCamMode = "all" | "major" | "off";
 
@@ -69,6 +70,14 @@ const ROLE_TITLES: Record<PieceType, string> = {
   n: "Knight",
   p: "Pawn",
 };
+const CLASS_STRIKE_TITLES: Record<PieceType, string> = {
+  k: "Execution Cleave",
+  q: "Whirlwind Cyclone",
+  r: "Seismic Ground Slam",
+  b: "Cathedral Smite",
+  n: "Sonic Charge",
+  p: "Steel Thrust",
+};
 const FILES = "abcdefgh";
 const ALL_SQUARES: Square[] = [];
 for (let r = 1; r <= 8; r++) {
@@ -102,10 +111,9 @@ const pieceDot = document.getElementById("pieceDot")!;
 const selectedLabel = document.getElementById("selectedLabel")!;
 const btnDangerZone = document.getElementById("btnDangerZone") as HTMLButtonElement;
 const dangerLabel = document.getElementById("dangerLabel")!;
-const btnCodex = document.getElementById("btnCodex") as HTMLButtonElement;
 const lastMovePill = document.getElementById("lastMovePill")!;
-const stageTopHud = document.getElementById("stageTopHud")!;
-const stageBottomHud = document.getElementById("stageBottomHud")!;
+const btnCamCycle = document.getElementById("btnCamCycle") as HTMLButtonElement;
+const camCycleTxt = document.getElementById("camCycleTxt")!;
 
 const duelHud = document.getElementById("duelHud")!;
 const duelKicker = document.getElementById("duelKicker")!;
@@ -126,12 +134,9 @@ const gameoverDiff = document.getElementById("gameoverDiff")!;
 const btnActionCam = document.getElementById("btnActionCam") as HTMLButtonElement;
 const actionCamTxt = document.getElementById("actionCamTxt")!;
 const btnUndo = document.getElementById("btnUndo") as HTMLButtonElement;
-const btnNewGame = document.getElementById("btnNewGame") as HTMLButtonElement;
-const btnSound = document.getElementById("btnSound") as HTMLButtonElement;
 
 const promoDialog = document.getElementById("promoDialog") as HTMLDialogElement;
 const btnCancelPromo = document.getElementById("btnCancelPromo") as HTMLButtonElement;
-const newGameDialog = document.getElementById("newGameDialog") as HTMLDialogElement;
 const settingsDialog = document.getElementById("settingsDialog") as HTMLDialogElement;
 const codexDialog = document.getElementById("codexDialog") as HTMLDialogElement;
 const codexList = document.getElementById("codexList")!;
@@ -413,26 +418,28 @@ async function boot() {
     saveMatchState(chess, aiDifficulty);
   };
 
-  const syncDifficultyUI = () => {
-    document.querySelectorAll<HTMLButtonElement>(".ai-btn").forEach((b) => {
-      b.setAttribute("aria-pressed", String(b.dataset.ai === aiDifficulty));
-    });
-  };
-  syncDifficultyUI();
+  let hub: GameHub | null = null;
+  const formatDiffShort = (d: AIDifficulty) => (d === "easy" ? "Easy" : d === "medium" ? "Med" : "Hard");
 
   const pieceGroup = new THREE.Group();
   const activeRigGroup = new THREE.Group();
-  scene.add(pieceGroup, activeRigGroup);
+  const showcaseGroup = new THREE.Group();
+  showcaseGroup.visible = false;
+  scene.add(pieceGroup, activeRigGroup, showcaseGroup);
 
   const piecesBySquare = new Map<Square, BoardPiece>();
   // Only 1-2 animated rigs exist at any moment (zero skinning on the other 30-32 resting pieces!)
   const liveAnimatedRigs = new Set<LoadedKing>();
 
+  const CAM_PRESET_LABELS: Record<CamPreset, string> = {
+    board: "View · Board",
+    hero: "View · Angle",
+    top: "View · Top",
+  };
+
   const applyCameraPreset = (preset: CamPreset, instant = false) => {
     camPreset = preset;
-    document.querySelectorAll<HTMLButtonElement>("[data-cam]").forEach((b) => {
-      b.setAttribute("aria-pressed", String(b.dataset.cam === preset));
-    });
+    camCycleTxt.textContent = CAM_PRESET_LABELS[preset];
     boardCam.applyPreset(preset, instant);
   };
 
@@ -514,7 +521,27 @@ async function boot() {
     return null;
   };
 
+  const clearBoardHighlights = () => {
+    setHighlights({
+      selected: null,
+      legalQuiet: [],
+      legalCapture: [],
+      lastFrom: null,
+      lastTo: null,
+      checkSquare: null,
+      enemySelected: null,
+      enemyReach: [],
+      enemyThreat: [],
+      dangerSquares: [],
+    });
+  };
+
   const updateBoardHighlights = () => {
+    if (hub && hub.getMode() === "showcase") {
+      clearBoardHighlights();
+      return;
+    }
+
     const legalQuiet: Square[] = [];
     const legalCapture: Square[] = [];
     if (selectedSquare && !activeAnim && !aiThinking && chess.turn() === "w" && !chess.isGameOver()) {
@@ -560,18 +587,19 @@ async function boot() {
     const fullMove = chess.moveNumber();
     const isGameOver = chess.isGameOver();
     const inCheck = chess.inCheck();
+    const diffShort = formatDiffShort(aiDifficulty);
 
-    // Turn bar & status orb
-    turnOrb.className = "turn-orb";
+    // Top translucent turn ribbon & status diamond sigil
+    turnOrb.className = "turn-sigil";
     if (isGameOver && !activeAnim) {
       if (chess.isCheckmate()) {
         const whiteWon = chess.turn() === "b";
         turnOrb.classList.add(whiteWon ? "white" : "black");
         turnTitle.textContent = whiteWon ? "Checkmate · White Wins" : "Checkmate · Black Wins";
-        turnSub.textContent = `Move ${fullMove} · Match Complete`;
+        turnSub.textContent = `Move ${fullMove} · ${diffShort} AI`;
       } else {
         turnTitle.textContent = "Draw · Stalemate";
-        turnSub.textContent = `Move ${fullMove} · Match Complete`;
+        turnSub.textContent = `Move ${fullMove} · ${diffShort} AI`;
       }
     } else if (activeAnim && lastMove) {
       const movingWhite = lastMove.side === "w";
@@ -580,27 +608,26 @@ async function boot() {
       turnSub.textContent = `Move ${lastMove.moveNum} · ${lastMove.san}`;
     } else if (aiThinking || chess.turn() === "b") {
       turnOrb.classList.add(inCheck ? "check" : "black");
-      const diffName = aiDifficulty === "easy" ? "Easy" : aiDifficulty === "medium" ? "Medium" : "Hard";
-      turnTitle.textContent = inCheck ? `Check! · AI (${diffName})` : `AI Thinking · ${diffName}`;
+      turnTitle.textContent = inCheck ? `Check · ${diffShort} AI` : `AI Thinking · ${diffShort}`;
       turnSub.textContent = `Move ${fullMove} · Abyssal Legion`;
     } else {
       if (inCheck) turnOrb.classList.add("check");
-      turnTitle.textContent = inCheck ? "Check! · Your Turn" : "Your Turn · White";
-      turnSub.textContent = `Move ${fullMove} · Ashen Order`;
+      turnTitle.textContent = inCheck ? "Check · Your Turn" : "Your Turn · White";
+      turnSub.textContent = `Move ${fullMove} · ${diffShort} AI`;
     }
 
-    // Selected piece OR inspected enemy piece pill
+    // Selected piece OR inspected enemy whisper readout
     if (selectedSquare) {
       const bp = piecesBySquare.get(selectedSquare);
       if (bp) {
-        pieceDot.className = "pill-dot";
+        pieceDot.className = "whisper-diamond";
         const role = bp.spec.roleLabel.replace(/ [AB]$/, "");
         selectedLabel.textContent = `${selectedSquare} · ${bp.spec.symbol} ${bp.spec.shortName} (${role})`;
       }
     } else if (inspectedEnemySquare) {
       const bp = piecesBySquare.get(inspectedEnemySquare);
       if (bp) {
-        pieceDot.className = "pill-dot abyss";
+        pieceDot.className = "whisper-diamond abyss";
         const role = bp.spec.roleLabel.replace(/ [AB]$/, "");
         const rng = computeEnemyRange(chess, inspectedEnemySquare);
         const totalSq = rng.reach.length + rng.threat.length;
@@ -608,16 +635,16 @@ async function boot() {
         selectedLabel.textContent = `${inspectedEnemySquare} · ${bp.spec.symbol} ${role} · ${totalSq} sq${threatTxt}`;
       }
     } else if (inCheck && !isGameOver) {
-      pieceDot.className = "pill-dot" + (chess.turn() === "b" ? " abyss" : "");
+      pieceDot.className = "whisper-diamond" + (chess.turn() === "b" ? " abyss" : "");
       selectedLabel.textContent = chess.turn() === "w" ? "Defend your King!" : "Black King in Check!";
     } else {
-      pieceDot.className = "pill-dot";
+      pieceDot.className = "whisper-diamond";
       selectedLabel.textContent = chess.turn() === "w" ? "Tap White · Black to inspect" : "Abyssal Legion advancing…";
     }
 
     lastMovePill.textContent = lastMove
-      ? `Last: ${lastMove.moveNum}${lastMove.side === "w" ? "." : "…"} ${lastMove.san}`
-      : "Opening Position";
+      ? `${lastMove.moveNum}${lastMove.side === "w" ? "." : "…"} ${lastMove.san}`
+      : "Opening";
 
     // Captured pieces & material advantage
     const current: Record<PieceSide, Record<PieceType, number>> = {
@@ -665,7 +692,8 @@ async function boot() {
 
     btnUndo.disabled = chess.history().length === 0 || Boolean(activeAnim);
 
-    if (isGameOver && !gameOverDismissed && !activeAnim) {
+    const inMatch = !hub || hub.getMode() === "match";
+    if (inMatch && isGameOver && !gameOverDismissed && !activeAnim) {
       gameoverOverlay.classList.remove("victory", "defeat", "draw");
       gameoverOverlay.classList.add("active");
       if (chess.isCheckmate()) {
@@ -696,7 +724,6 @@ async function boot() {
       } else {
         gameoverMaterial.innerHTML = `Material: <strong>Even (${whiteMat}–${blackMat})</strong>`;
       }
-      const diffShort = aiDifficulty === "easy" ? "Easy" : aiDifficulty === "medium" ? "Med" : "Hard";
       gameoverDiff.innerHTML = `AI: <strong>${diffShort}</strong>`;
     } else {
       gameoverOverlay.classList.remove("active", "victory", "defeat", "draw");
@@ -713,9 +740,8 @@ async function boot() {
     vfxWhite.resetCombat();
     vfxBlack.resetCombat();
     duelHud.classList.remove("active");
-    stageTopHud.style.display = "flex";
-    stageBottomHud.style.display = "flex";
-    boardCam.enabled = true;
+    hub?.setDuelOverlayActive(false);
+    boardCam.enabled = !hub || hub.getMode() !== "title";
   };
 
   /**
@@ -983,24 +1009,14 @@ async function boot() {
     duelCamPos.y = 2.05;
     const duelCamTarget = new THREE.Vector3(duelMid.x, 1.05, duelMid.z);
 
-    const classStrikeTitle: Record<PieceType, string> = {
-      k: "Execution Cleave",
-      q: "Whirlwind Cyclone",
-      r: "Seismic Ground Slam",
-      b: "Cathedral Smite",
-      n: "Sonic Charge",
-      p: "Steel Thrust",
-    };
-
     if (useActionCam) {
       boardCam.enabled = false;
       boardCam.cancelLerp();
       sound.setDuelIntensity(true);
-      duelKicker.textContent = classStrikeTitle[attacker.type];
+      duelKicker.textContent = CLASS_STRIKE_TITLES[attacker.type];
       duelCaption.textContent = `${attacker.spec.symbol} ${attacker.spec.shortName} strikes ${defender.spec.symbol} ${defender.spec.shortName}`;
       duelHud.classList.add("active");
-      stageTopHud.style.display = "none";
-      stageBottomHud.style.display = "none";
+      hub?.setDuelOverlayActive(true);
     }
 
     const approachDur = useActionCam
@@ -1203,7 +1219,7 @@ async function boot() {
   };
 
   const tryPlayerSquareTap = (sq: Square) => {
-    if (activeAnim || aiThinking || chess.isGameOver()) return;
+    if ((hub && hub.getMode() !== "match") || activeAnim || aiThinking || chess.isGameOver()) return;
 
     // 1. If White piece is selected and it's White's turn, check legal move/capture first
     if (selectedSquare && chess.turn() === "w") {
@@ -1266,6 +1282,7 @@ async function boot() {
   const pointerNdc = new THREE.Vector2();
 
   const handleCanvasTap = (clientX: number, clientY: number) => {
+    if (hub && hub.getMode() !== "match") return;
     const rect = canvas.getBoundingClientRect();
     pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -1340,7 +1357,333 @@ async function boot() {
     }
   });
 
-  const startNewGame = () => {
+  const baseFov = camera.fov;
+  let hitStopTimer = 0;
+  let slowMoTimer = 0;
+  let slowMoDuration = 0.28;
+  let fovPunch = 0;
+  let shakeTrauma = 0;
+  let impactFlashTimer: number | null = null;
+
+  const triggerHitStop = (sec: number) => {
+    hitStopTimer = Math.max(hitStopTimer, sec);
+  };
+  const triggerSlowMo = (sec: number) => {
+    slowMoDuration = sec;
+    slowMoTimer = Math.max(slowMoTimer, sec);
+  };
+  const punchCameraFov = (deg: number) => {
+    fovPunch = Math.max(fovPunch, deg);
+  };
+  const addCameraShake = (amount: number) => {
+    shakeTrauma = Math.min(1, shakeTrauma + amount);
+  };
+  const triggerImpactFlash = (side: PieceSide) => {
+    impactFlashEl.className = `impact-flash ${side}`;
+    void impactFlashEl.offsetWidth;
+    impactFlashEl.classList.add("flash");
+    if (impactFlashTimer !== null) window.clearTimeout(impactFlashTimer);
+    impactFlashTimer = window.setTimeout(() => {
+      impactFlashEl.classList.remove("flash");
+    }, 90);
+  };
+
+  // === Interactive Duel Showcase Sandbox (non-destructive to saved match & chess state) ===
+  interface ShowcaseStaticPair {
+    side: PieceSide;
+    piece: PieceType;
+    attackerRoot: THREE.Group;
+    attackerStatic: THREE.Group;
+    defenderRoot: THREE.Group;
+    defenderStatic: THREE.Group;
+  }
+  let showcasePair: ShowcaseStaticPair | null = null;
+  let showcaseStriking = false;
+
+  const clearShowcaseModels = () => {
+    while (showcaseGroup.children.length > 0) {
+      showcaseGroup.remove(showcaseGroup.children[0]);
+    }
+    showcasePair = null;
+  };
+
+  const getShowcaseCameraPose = () => {
+    const aspect = Math.max(0.42, camera.aspect || 0.65);
+    const dist = aspect < 0.68 ? 10.8 : 8.6;
+    return { tx: 0, tz: 0.1, yaw: 0.44, elev: 0.36, dist };
+  };
+
+  const stageShowcaseChampion = (side: PieceSide, piece: PieceType) => {
+    if (activeAnim) {
+      activeAnim.skip(true);
+      activeAnim = null;
+    }
+    showcaseStriking = false;
+    stopDuelVisuals();
+    clearAnimatedRigs();
+    clearShowcaseModels();
+
+    const oppSide: PieceSide = side === "white" ? "black" : "white";
+    const atkSpec = PIECE_ROSTER[side][piece];
+    const defSpec = PIECE_ROSTER[oppSide][piece];
+
+    const atkPos = new THREE.Vector3(-1.08, 0, 0.72);
+    const defPos = new THREE.Vector3(1.08, 0, -0.72);
+    const atkYaw = Math.atan2(defPos.x - atkPos.x, defPos.z - atkPos.z);
+    const defYaw = Math.atan2(atkPos.x - defPos.x, atkPos.z - defPos.z);
+
+    const attackerRoot = new THREE.Group();
+    const attackerStatic = pool.spawnStaticBoardPiece({ ...atkSpec, baseOffsetY: getBaseTopY(piece) });
+    attackerRoot.add(createPieceBase(side, piece), attackerStatic);
+    attackerRoot.position.copy(atkPos);
+    attackerRoot.rotation.y = atkYaw;
+
+    const defenderRoot = new THREE.Group();
+    const defenderStatic = pool.spawnStaticBoardPiece({ ...defSpec, baseOffsetY: getBaseTopY(piece) });
+    defenderRoot.add(createPieceBase(oppSide, piece), defenderStatic);
+    defenderRoot.position.copy(defPos);
+    defenderRoot.rotation.y = defYaw;
+
+    showcaseGroup.add(attackerRoot, defenderRoot);
+    showcaseGroup.visible = true;
+    showcasePair = { side, piece, attackerRoot, attackerStatic, defenderRoot, defenderStatic };
+
+    boardCam.userHasMoved = false;
+    boardCam.enabled = true;
+    boardCam.lerpToPose(getShowcaseCameraPose());
+    hub?.syncShowcaseState(side, piece, false);
+  };
+
+  const enterShowcaseSandbox = (side: PieceSide, piece: PieceType) => {
+    if (aiTimer !== null) {
+      window.clearTimeout(aiTimer);
+      aiTimer = null;
+    }
+    aiThinking = false;
+    if (activeAnim) {
+      activeAnim.skip(true);
+      activeAnim = null;
+    }
+    selectedSquare = null;
+    inspectedEnemySquare = null;
+    gameoverOverlay.classList.remove("active");
+    pieceGroup.visible = false;
+    clearBoardHighlights();
+    stageShowcaseChampion(side, piece);
+  };
+
+  const triggerShowcaseStrike = (side: PieceSide, piece: PieceType) => {
+    if (showcaseStriking || !showcasePair) return;
+    showcaseStriking = true;
+    hub?.syncShowcaseState(side, piece, true);
+
+    const oppSide: PieceSide = side === "white" ? "black" : "white";
+    const atkSpec = PIECE_ROSTER[side][piece];
+    const defSpec = PIECE_ROSTER[oppSide][piece];
+    const isHeavy = piece === "k" || piece === "q" || piece === "r";
+    const atkVoice = getPieceVoiceArchetype(side, piece);
+    const defVoice = getPieceVoiceArchetype(oppSide, piece);
+    const stepWeight = getPieceStepWeight(piece);
+    const isKnight = piece === "n";
+
+    const startPos = new THREE.Vector3(-1.55, 0, 1.05);
+    const defPos = new THREE.Vector3(1.08, 0, -0.72);
+    const dirToDef = new THREE.Vector3().subVectors(defPos, startPos).normalize();
+    const strikePos = new THREE.Vector3().copy(defPos).addScaledVector(dirToDef, -1.48);
+    const atkFaceYaw = Math.atan2(defPos.x - strikePos.x, defPos.z - strikePos.z);
+    const defFaceYaw = Math.atan2(strikePos.x - defPos.x, strikePos.z - defPos.z);
+
+    showcasePair.attackerRoot.visible = false;
+    showcasePair.defenderRoot.visible = false;
+
+    const atkRig = pool.spawnAnimated({ ...atkSpec, baseOffsetY: getBaseTopY(piece) }, true, 0.5);
+    atkRig.root.add(createPieceBase(side, piece));
+    atkRig.root.position.copy(startPos);
+    atkRig.root.rotation.y = atkFaceYaw;
+
+    const defRig = pool.spawnAnimated({ ...defSpec, baseOffsetY: getBaseTopY(piece) }, true, 0.5);
+    defRig.root.add(createPieceBase(oppSide, piece));
+    defRig.root.position.copy(defPos);
+    defRig.root.rotation.y = defFaceYaw;
+
+    activeRigGroup.add(atkRig.root, defRig.root);
+    liveAnimatedRigs.add(atkRig);
+    liveAnimatedRigs.add(defRig);
+
+    const savedPose = boardCam.savePose();
+    const duelMid = new THREE.Vector3().addVectors(strikePos, defPos).multiplyScalar(0.5);
+    const sidePerp = new THREE.Vector3(-dirToDef.z, 0, dirToDef.x);
+    if (sidePerp.z < 0) sidePerp.negate();
+    const portraitSideDist = camera.aspect < 0.65 ? 5.35 : 3.95;
+    const duelCamPos = new THREE.Vector3()
+      .copy(duelMid)
+      .addScaledVector(sidePerp, portraitSideDist)
+      .addScaledVector(dirToDef, -0.65);
+    duelCamPos.y = camera.aspect < 0.65 ? 2.35 : 2.05;
+    const duelCamTarget = new THREE.Vector3(duelMid.x, 1.05, duelMid.z);
+    const duelLookTarget = boardCam.target.clone();
+
+    boardCam.enabled = false;
+    boardCam.cancelLerp();
+    sound.setDuelIntensity(true);
+    duelKicker.textContent = CLASS_STRIKE_TITLES[piece];
+    duelCaption.textContent = `${atkSpec.symbol} ${atkSpec.shortName} unleashes ${atkSpec.signatureAttack}`;
+    duelHud.classList.add("active");
+    hub?.setDuelOverlayActive(true);
+
+    const vfx = side === "white" ? vfxWhite : vfxBlack;
+    const approachDur = 0.42;
+    let phase: "approach" | "strike" = "approach";
+    let phaseT = 0;
+    let nextStepT = 0.08;
+    let defenderHit = false;
+    let postHitT = 0;
+    atkRig.play("move");
+
+    const finishShowcaseStrike = (silent = false) => {
+      if (!silent && !defenderHit) {
+        defenderHit = true;
+        sound.playCaptureImpact(isHeavy);
+        sound.playDefeatVoice(defVoice);
+        vfx.triggerEpicImpact(defPos.x, 1.05, defPos.z, atkFaceYaw, isHeavy, piece);
+        burstVfx.triggerDefeatBurst(defPos.x, defPos.z, oppSide);
+      }
+      showcaseStriking = false;
+      activeAnim = null;
+      stopDuelVisuals();
+      clearAnimatedRigs();
+      if (showcasePair && hub?.getMode() === "showcase") {
+        showcasePair.attackerRoot.visible = true;
+        showcasePair.defenderRoot.visible = true;
+        boardCam.enabled = true;
+        boardCam.lerpToPose(savedPose);
+        hub.syncShowcaseState(showcasePair.side, showcasePair.piece, false);
+      }
+    };
+
+    activeAnim = {
+      update(dt) {
+        phaseT += dt;
+        if (phase === "approach") {
+          const p = Math.min(1, phaseT / approachDur);
+          const e = smoothstep01(p);
+          if (phaseT >= nextStepT && p < 0.88) {
+            sound.playFootstep(stepWeight);
+            nextStepT += isKnight ? 9.0 : 0.2;
+          }
+          const arcY = isKnight ? Math.sin(p * Math.PI) * 1.05 : 0;
+          atkRig.root.position.set(
+            THREE.MathUtils.lerp(startPos.x, strikePos.x, e),
+            arcY,
+            THREE.MathUtils.lerp(startPos.z, strikePos.z, e),
+          );
+          camera.position.lerp(duelCamPos, Math.min(1, dt * 6.5));
+          duelLookTarget.lerp(duelCamTarget, Math.min(1, dt * 7.2));
+          camera.lookAt(duelLookTarget);
+
+          if (p >= 1) {
+            phase = "strike";
+            phaseT = 0;
+            atkRig.root.position.set(strikePos.x, 0, strikePos.z);
+            atkRig.play("attack");
+            sound.playSwing();
+            sound.playAttackVoice(atkVoice);
+            vfx.resetCombat();
+            vfx.prepareStrike(piece, defPos.x, defPos.z, atkFaceYaw);
+            vfx.group.visible = true;
+            activeDuelVfx = {
+              side,
+              rig: atkRig,
+              originX: defPos.x,
+              originZ: defPos.z,
+              impactTime: atkRig.attackImpactTime,
+            };
+          }
+          return false;
+        }
+
+        camera.position.lerp(duelCamPos, Math.min(1, dt * 6.0));
+        duelLookTarget.lerp(duelCamTarget, Math.min(1, dt * 6.5));
+        camera.lookAt(duelLookTarget);
+
+        const clipT = atkRig.getClipTime();
+        if (!defenderHit && (clipT >= atkRig.attackImpactTime || phaseT >= 0.95)) {
+          defenderHit = true;
+          defRig.play("defeat");
+          sound.playCaptureImpact(isHeavy);
+          sound.playDefeatVoice(defVoice);
+          const bladeLine = atkRig.getBladeWorldLine();
+          const isGroundTargeted = piece === "b" || piece === "r";
+          const hitX = isGroundTargeted ? defPos.x : (bladeLine.tip.x + defPos.x) * 0.5;
+          const hitY = isGroundTargeted
+            ? 1.05
+            : Math.max(0.85, (bladeLine.base.y + bladeLine.tip.y) * 0.5);
+          const hitZ = isGroundTargeted ? defPos.z : (bladeLine.tip.z + defPos.z) * 0.5;
+          vfx.triggerEpicImpact(hitX, hitY, hitZ, atkFaceYaw, isHeavy, piece);
+          burstVfx.triggerDefeatBurst(defPos.x, defPos.z, oppSide);
+          triggerImpactFlash(side);
+          triggerSlowMo(isHeavy ? 0.30 : 0.22);
+          punchCameraFov(isHeavy ? 7.5 : 4.8);
+          triggerHitStop(isHeavy ? 0.095 : 0.075);
+          addCameraShake(isHeavy ? 0.80 : 0.54);
+        }
+
+        if (defenderHit) {
+          postHitT += dt;
+          if (postHitT > 0.44) {
+            const sink = Math.min(1, (postHitT - 0.44) / 0.36);
+            defRig.root.position.y = -sink * 1.45;
+          }
+        }
+
+        if ((atkRig.isAttackComplete() && postHitT >= 0.78) || phaseT >= 1.95) {
+          finishShowcaseStrike(false);
+          return true;
+        }
+        return false;
+      },
+      skip(silent = false) {
+        finishShowcaseStrike(silent);
+      },
+    };
+  };
+
+  const exitShowcaseSandbox = (returnTo: "title" | "match") => {
+    if (activeAnim) {
+      activeAnim.skip(true);
+      activeAnim = null;
+    }
+    showcaseStriking = false;
+    stopDuelVisuals();
+    clearAnimatedRigs();
+    clearShowcaseModels();
+    showcaseGroup.visible = false;
+    pieceGroup.visible = true;
+
+    if (returnTo === "title") {
+      boardCam.enabled = false;
+      hub?.enterTitle({
+        hasSave: hasSavedMatch() || chess.history().length > 0,
+        moveNum: chess.moveNumber(),
+        difficulty: aiDifficulty,
+      });
+      updateBoardHighlights();
+    } else {
+      hub?.enterMatch();
+      boardCam.enabled = true;
+      boardCam.userHasMoved = false;
+      applyCameraPreset(camPreset, false);
+      updateHud();
+      if (!chess.isGameOver() && chess.turn() === "b") {
+        scheduleAIMove();
+      }
+    }
+  };
+
+  const startNewGame = (nextDifficulty?: AIDifficulty) => {
+    if (nextDifficulty) {
+      aiDifficulty = nextDifficulty;
+    }
     pendingPromotion = null;
     if (promoDialog.open) promoDialog.close();
     if (aiTimer !== null) {
@@ -1352,6 +1695,10 @@ async function boot() {
       activeAnim.skip(true);
       activeAnim = null;
     }
+    showcaseStriking = false;
+    clearShowcaseModels();
+    showcaseGroup.visible = false;
+    pieceGroup.visible = true;
     stopDuelVisuals();
     soulsBanner.classList.remove("show");
     impactFlashEl.classList.remove("flash");
@@ -1361,35 +1708,20 @@ async function boot() {
     shakeTrauma = 0;
     chess.reset();
     clearSavedMatch();
+    resumedFromSave = false;
     selectedSquare = null;
     inspectedEnemySquare = null;
     lastMove = null;
     gameOverDismissed = false;
+    boardCam.enabled = true;
     boardCam.userHasMoved = false;
     syncAllPiecesFromChess();
     applyCameraPreset(camPreset, false);
     updateHud();
-    showToast("New match started");
+    showToast(`New Match · ${formatDiffShort(aiDifficulty)} AI`);
   };
 
-  btnNewGame.addEventListener("click", () => {
-    if (chess.history().length === 0) {
-      startNewGame();
-    } else {
-      newGameDialog.showModal();
-    }
-  });
-
-  document.getElementById("btnCancelNewGame")!.addEventListener("click", () => {
-    if (newGameDialog.open) newGameDialog.close();
-  });
-
-  document.getElementById("btnConfirmNewGame")!.addEventListener("click", () => {
-    if (newGameDialog.open) newGameDialog.close();
-    startNewGame();
-  });
-
-  document.getElementById("btnRematch")!.addEventListener("click", startNewGame);
+  document.getElementById("btnRematch")!.addEventListener("click", () => startNewGame());
   document.getElementById("btnInspectBoard")!.addEventListener("click", () => {
     gameOverDismissed = true;
     gameoverOverlay.classList.remove("active");
@@ -1437,13 +1769,21 @@ async function boot() {
     updateBoardHighlights();
     if (announce) {
       const count = dangerZoneActive ? computeBlackAttackedSquares(chess).length : 0;
-      showToast(dangerZoneActive ? `Danger Zone: ${count} attacked sq` : "Danger Zone hidden");
+      showToast(dangerZoneActive ? `Danger Zone: ${count} sq` : "Danger Zone hidden");
     }
   };
 
   btnDangerZone.addEventListener("click", () => toggleDangerZone(true));
 
-  // === Quick Warrior Codex (<dialog>) ===
+  btnCamCycle.addEventListener("click", () => {
+    sound.unlock();
+    sound.playSelect();
+    const next: CamPreset = camPreset === "board" ? "hero" : camPreset === "hero" ? "top" : "board";
+    boardCam.userHasMoved = false;
+    applyCameraPreset(next, false);
+  });
+
+  // === Warrior Codex (<dialog>) with Voice Audition & Direct Showcase Jump ===
   let codexFilter: "all" | PieceSide = "all";
 
   const createSpeakerIconSvg = (): SVGSVGElement => {
@@ -1475,15 +1815,15 @@ async function boot() {
         const spec = PIECE_ROSTER[side][pt];
         rendered++;
 
-        const card = document.createElement("article");
-        card.className = side === "black" ? "codex-card black" : "codex-card";
-        card.dataset.codexPiece = `${side}_${pt}`;
+        const entry = document.createElement("article");
+        entry.className = side === "black" ? "codex-entry black" : "codex-entry";
+        entry.dataset.codexPiece = `${side}_${pt}`;
 
         const top = document.createElement("div");
-        top.className = "codex-card-top";
+        top.className = "codex-entry-top";
 
         const glyph = document.createElement("span");
-        glyph.className = "codex-glyph";
+        glyph.className = "codex-emblem";
         glyph.setAttribute("aria-hidden", "true");
         glyph.textContent = spec.symbol;
 
@@ -1498,9 +1838,12 @@ async function boot() {
         roleEl.textContent = `${factionName} ${ROLE_TITLES[pt]}`;
         ident.append(nameEl, roleEl);
 
+        const actions = document.createElement("div");
+        actions.className = "codex-actions";
+
         const voiceBtn = document.createElement("button");
         voiceBtn.type = "button";
-        voiceBtn.className = "codex-voice-btn";
+        voiceBtn.className = "codex-mini-btn";
         voiceBtn.setAttribute("aria-label", `Audition ${spec.shortName} voice`);
         voiceBtn.append(createSpeakerIconSvg(), document.createTextNode("Voice"));
         voiceBtn.addEventListener("click", () => {
@@ -1514,7 +1857,20 @@ async function boot() {
           window.setTimeout(() => voiceBtn.classList.remove("playing"), 520);
         });
 
-        top.append(glyph, ident, voiceBtn);
+        const duelBtn = document.createElement("button");
+        duelBtn.type = "button";
+        duelBtn.className = "codex-mini-btn";
+        duelBtn.setAttribute("aria-label", `Preview ${spec.shortName} in Duel Showcase`);
+        duelBtn.textContent = "Duel";
+        duelBtn.addEventListener("click", () => {
+          sound.unlock();
+          sound.playSelect();
+          if (codexDialog.open) codexDialog.close();
+          hub?.enterShowcase(side, pt);
+        });
+
+        actions.append(voiceBtn, duelBtn);
+        top.append(glyph, ident, actions);
 
         const meta = document.createElement("div");
         meta.className = "codex-meta";
@@ -1535,8 +1891,8 @@ async function boot() {
         lore.className = "codex-lore";
         lore.textContent = spec.lore;
 
-        card.append(top, meta, lore);
-        codexList.appendChild(card);
+        entry.append(top, meta, lore);
+        codexList.appendChild(entry);
       }
     }
 
@@ -1562,31 +1918,23 @@ async function boot() {
     });
   });
 
-  btnCodex.addEventListener("click", () => {
-    sound.unlock();
-    codexDialog.showModal();
-  });
-
   btnCloseCodex.addEventListener("click", () => {
     codexDialog.close();
   });
 
-  const CAM_MODE_LABELS: Record<ActionCamMode, { btn: string; pill: string; hint: string; toast: string }> = {
+  const CAM_MODE_LABELS: Record<ActionCamMode, { btn: string; hint: string; toast: string }> = {
     all: {
-      btn: "Cam: All",
-      pill: "Action-Cam: All",
+      btn: "Cam · All",
       hint: "Every capture",
       toast: "Action-Cam: All captures",
     },
     major: {
-      btn: "Cam: Major",
-      pill: "Action-Cam: Major",
+      btn: "Cam · Major",
       hint: "Non-pawn & mate captures",
       toast: "Action-Cam: Major pieces & mates",
     },
     off: {
       btn: "Fast Mode",
-      pill: "Fast Mode",
       hint: "No close-up camera",
       toast: "Fast captures enabled",
     },
@@ -1594,9 +1942,6 @@ async function boot() {
 
   const syncSettingsUI = () => {
     const s = sound.getSettings();
-    const audioEnabled = !s.muted;
-    btnSound.setAttribute("aria-pressed", String(audioEnabled));
-    btnSound.setAttribute("aria-label", audioEnabled ? "Audio and settings" : "Audio muted — open settings");
 
     btnMuteAll.setAttribute("aria-pressed", String(s.muted));
     btnMuteAll.textContent = s.muted ? "Unmute" : "Mute All";
@@ -1645,31 +1990,7 @@ async function boot() {
     activeAnim?.skip();
   });
 
-  document.querySelectorAll<HTMLButtonElement>(".ai-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const level = btn.dataset.ai as AIDifficulty;
-      aiDifficulty = level;
-      syncDifficultyUI();
-      if (chess.history().length > 0) {
-        persistMatch();
-      }
-      const labels: Record<AIDifficulty, string> = {
-        easy: "Easy AI (Casual)",
-        medium: "Medium AI (Tactical)",
-        hard: "Hard AI (Ruthless)",
-      };
-      showToast(labels[level]);
-      updateHud();
-    });
-  });
-
   syncSettingsUI();
-
-  btnSound.addEventListener("click", () => {
-    sound.unlock();
-    syncSettingsUI();
-    settingsDialog.showModal();
-  });
 
   btnMuteAll.addEventListener("click", () => {
     const muted = sound.toggleMute();
@@ -1735,11 +2056,71 @@ async function boot() {
     settingsDialog.close();
   });
 
-  document.querySelectorAll<HTMLButtonElement>("[data-cam]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+  // === GameHub Controller (Title Menu, Match Edge HUD, Pause, New Match, Duel Showcase) ===
+  hub = createGameHub({
+    onUnlockAudio: () => sound.unlock(),
+    onSelectSound: () => sound.playSelect(),
+    onContinueMatch: () => {
+      persistMatch();
+      boardCam.enabled = true;
       boardCam.userHasMoved = false;
-      applyCameraPreset(btn.dataset.cam as CamPreset, false);
-    });
+      applyCameraPreset(camPreset, false);
+      updateHud();
+      showToast("Match Resumed");
+      if (!chess.isGameOver() && chess.turn() === "b") {
+        scheduleAIMove();
+      }
+    },
+    onStartNewMatch: (difficulty) => {
+      startNewGame(difficulty);
+    },
+    onEnterShowcase: (side, piece) => {
+      enterShowcaseSandbox(side, piece);
+    },
+    onExitShowcase: (returnTo) => {
+      exitShowcaseSandbox(returnTo);
+    },
+    onSelectShowcaseChampion: (side, piece) => {
+      stageShowcaseChampion(side, piece);
+    },
+    onTriggerShowcaseStrike: (side, piece) => {
+      triggerShowcaseStrike(side, piece);
+    },
+    onAuditionShowcaseVoice: (side, piece) => {
+      if (sound.isMuted()) {
+        sound.updateSettings({ muted: false });
+        syncSettingsUI();
+      }
+      sound.playAttackVoice(getPieceVoiceArchetype(side, piece));
+    },
+    onOpenCodex: () => {
+      if (!codexDialog.open) codexDialog.showModal();
+    },
+    onOpenSettings: () => {
+      syncSettingsUI();
+      if (!settingsDialog.open) settingsDialog.showModal();
+    },
+    onReturnToTitle: () => {
+      if (aiTimer !== null) {
+        window.clearTimeout(aiTimer);
+        aiTimer = null;
+      }
+      aiThinking = false;
+      if (activeAnim) {
+        activeAnim.skip(true);
+        activeAnim = null;
+      }
+      selectedSquare = null;
+      inspectedEnemySquare = null;
+      gameoverOverlay.classList.remove("active");
+      boardCam.enabled = false;
+      hub?.enterTitle({
+        hasSave: hasSavedMatch() || chess.history().length > 0,
+        moveNum: chess.moveNumber(),
+        difficulty: aiDifficulty,
+      });
+      updateBoardHighlights();
+    },
   });
 
   let vpW = 1;
@@ -1755,13 +2136,15 @@ async function boot() {
     renderer.setSize(nw, nh, false);
     camera.aspect = nw / nh;
     camera.updateProjectionMatrix();
-    if (!activeAnim && !boardCam.userHasMoved) {
+    if (hub?.getMode() === "match" && !activeAnim && !boardCam.userHasMoved) {
       applyCameraPreset(camPreset, true);
     }
   };
   resize();
+  let resizeObserver: ResizeObserver | null = null;
   if ("ResizeObserver" in window) {
-    new ResizeObserver(resize).observe(stageEl);
+    resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(stageEl);
   }
   window.addEventListener("resize", resize);
 
@@ -1772,43 +2155,68 @@ async function boot() {
   loaderEl.style.display = "none";
   pool.preloadHeroesInBackground(boardConfigs);
 
-  if (resumedFromSave) {
-    showToast("Match Resumed");
-    if (!chess.isGameOver() && chess.turn() === "b") {
-      scheduleAIMove();
-    }
+  // Enter Title Hub with slowly orbiting live cathedral camera unless ?fen= debug param is passed
+  let titleOrbitAngle = 0.42;
+  const titleLookTarget = new THREE.Vector3(0, 0.55, 0.2);
+
+  const updateTitleOrbitCamera = (dt: number) => {
+    titleOrbitAngle += dt * 0.11;
+    const aspect = Math.max(0.42, camera.aspect || 0.65);
+    const orbitDist = aspect < 0.65 ? 24.5 : 19.5;
+    const elev = 0.46;
+    const cosE = Math.cos(elev);
+    camera.position.set(
+      Math.sin(titleOrbitAngle) * cosE * orbitDist,
+      Math.sin(elev) * orbitDist,
+      Math.cos(titleOrbitAngle) * cosE * orbitDist,
+    );
+    camera.lookAt(titleLookTarget);
+  };
+
+  if (!initialFen) {
+    boardCam.enabled = false;
+    hub.enterTitle({
+      hasSave: resumedFromSave,
+      moveNum: chess.moveNumber(),
+      difficulty: aiDifficulty,
+    });
+    updateTitleOrbitCamera(0);
+  } else {
+    hub.enterMatch();
+    boardCam.enabled = true;
+    updateHud();
   }
 
-  const baseFov = camera.fov;
-  let hitStopTimer = 0;
-  let slowMoTimer = 0;
-  let slowMoDuration = 0.28;
-  let fovPunch = 0;
-  let shakeTrauma = 0;
-  let impactFlashTimer: number | null = null;
+  let rafId = 0;
+  let disposed = false;
 
-  const triggerHitStop = (sec: number) => {
-    hitStopTimer = Math.max(hitStopTimer, sec);
-  };
-  const triggerSlowMo = (sec: number) => {
-    slowMoDuration = sec;
-    slowMoTimer = Math.max(slowMoTimer, sec);
-  };
-  const punchCameraFov = (deg: number) => {
-    fovPunch = Math.max(fovPunch, deg);
-  };
-  const addCameraShake = (amount: number) => {
-    shakeTrauma = Math.min(1, shakeTrauma + amount);
-  };
-  const triggerImpactFlash = (side: PieceSide) => {
-    impactFlashEl.className = `impact-flash ${side}`;
-    void impactFlashEl.offsetWidth;
-    impactFlashEl.classList.add("flash");
+  const disposeAll = () => {
+    if (disposed) return;
+    disposed = true;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (aiTimer !== null) window.clearTimeout(aiTimer);
+    if (bannerTimer !== null) window.clearTimeout(bannerTimer);
+    if (toastTimer !== null) window.clearTimeout(toastTimer);
     if (impactFlashTimer !== null) window.clearTimeout(impactFlashTimer);
-    impactFlashTimer = window.setTimeout(() => {
-      impactFlashEl.classList.remove("flash");
-    }, 90);
+    resizeObserver?.disconnect();
+    window.removeEventListener("resize", resize);
+    hub?.dispose();
+    clearShowcaseModels();
+    clearAnimatedRigs();
+    boardCam.dispose();
+    arena.dispose();
+    vfxWhite.dispose();
+    vfxBlack.dispose();
+    burstVfx.dispose();
+    pool.dispose();
+    hitGeo.dispose();
+    hitMat.dispose();
+    stage.dispose();
   };
+  window.addEventListener("pagehide", disposeAll, { once: true });
 
   // Debug & perf telemetry hook
   (window as unknown as Record<string, unknown>).__soulsChess = {
@@ -1824,6 +2232,18 @@ async function boot() {
     toggleDangerZone: () => toggleDangerZone(true),
     openCodex: () => codexDialog.showModal(),
     closeCodex: () => codexDialog.close(),
+    openPause: () => hub?.openPause(),
+    closePause: () => hub?.closePause(),
+    getHubMode: () => hub?.getMode() ?? "match",
+    isTitleVisible: () => hub?.getMode() === "title",
+    enterShowcase: (side: PieceSide = "white", piece: PieceType = "q") => hub?.enterShowcase(side, piece),
+    triggerShowcaseStrike: () => {
+      const sel = hub?.getShowcaseSelection();
+      if (sel) triggerShowcaseStrike(sel.side, sel.piece);
+    },
+    exitShowcase: () => {
+      if (hub) exitShowcaseSandbox(hub.getReturnMode());
+    },
     hasSavedMatch,
     getSavedMatch: loadSavedMatch,
     projectSquareToClient: (sq: Square, yOffset = 0) => {
@@ -1850,18 +2270,22 @@ async function boot() {
     }),
     getArenaInfo: () => arena.getInfo(),
     tileSize: TILE_SIZE,
+    dispose: disposeAll,
   };
 
   let lastNow = performance.now();
   let elapsedSec = 0;
 
   const tick = (now: number) => {
-    requestAnimationFrame(tick);
+    if (disposed) return;
+    rafId = requestAnimationFrame(tick);
     const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
     elapsedSec += dt;
 
-    if (boardCam.enabled) {
+    if (hub?.getMode() === "title" && !activeAnim) {
+      updateTitleOrbitCamera(dt);
+    } else if (boardCam.enabled) {
       boardCam.update(dt);
     }
 
@@ -1890,17 +2314,22 @@ async function boot() {
 
     // Zero-skinning idle breathing sway + selected warrior ready-lift across resting static pieces
     const liftLerp = Math.min(1, dt * 11.0);
-    for (const bp of piecesBySquare.values()) {
-      if (!bp.root.visible) continue;
-      bp.staticModel.scale.y = 1 + Math.sin(elapsedSec * 2.15 + bp.phase) * 0.013;
-      bp.staticModel.rotation.z = Math.sin(elapsedSec * 1.35 + bp.phase) * 0.010;
-      const targetY =
-        selectedSquare === bp.square && !activeAnim
-          ? 0.17 + Math.sin(elapsedSec * 4.6) * 0.035
-          : 0;
-      if (Math.abs(bp.root.position.y - targetY) > 0.0005) {
-        bp.root.position.y += (targetY - bp.root.position.y) * liftLerp;
+    if (pieceGroup.visible) {
+      for (const bp of piecesBySquare.values()) {
+        if (!bp.root.visible) continue;
+        bp.staticModel.scale.y = 1 + Math.sin(elapsedSec * 2.15 + bp.phase) * 0.013;
+        bp.staticModel.rotation.z = Math.sin(elapsedSec * 1.35 + bp.phase) * 0.010;
+        const targetY =
+          selectedSquare === bp.square && !activeAnim
+            ? 0.17 + Math.sin(elapsedSec * 4.6) * 0.035
+            : 0;
+        if (Math.abs(bp.root.position.y - targetY) > 0.0005) {
+          bp.root.position.y += (targetY - bp.root.position.y) * liftLerp;
+        }
       }
+    } else if (showcasePair && showcasePair.attackerRoot.visible) {
+      showcasePair.attackerStatic.scale.y = 1 + Math.sin(elapsedSec * 2.2) * 0.014;
+      showcasePair.defenderStatic.scale.y = 1 + Math.sin(elapsedSec * 2.2 + 1.9) * 0.014;
     }
 
     // Cinematic camera FOV punch-in springback on strike impact
@@ -1956,7 +2385,7 @@ async function boot() {
     }
   };
 
-  requestAnimationFrame(tick);
+  rafId = requestAnimationFrame(tick);
 }
 
 boot().catch(showErr);

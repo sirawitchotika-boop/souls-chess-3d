@@ -23,6 +23,7 @@ export interface BoardBurstVFX {
   triggerDefeatBurst: (x: number, z: number, fallenSide: PieceSide) => void;
   triggerPromoteBurst: (x: number, z: number, side: PieceSide) => void;
   update: (dt: number) => void;
+  dispose: () => void;
 }
 
 const MAX_PARTICLES = 96;
@@ -287,6 +288,14 @@ export function createBoardBurstVFX(): BoardBurstVFX {
       if (!anyAlive) {
         group.visible = false;
       }
+    },
+
+    dispose() {
+      group.removeFromParent();
+      geo.dispose();
+      ptMat.dispose();
+      pillarGeo.dispose();
+      pillarMat.dispose();
     },
   };
 }

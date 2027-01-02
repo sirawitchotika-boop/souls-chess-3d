@@ -3,21 +3,40 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="description" content="A Dark Souls-inspired 3D Western Chess game built for mobile browsers with Three.js." />
+  <meta name="theme-color" content="#08070b" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Souls Chess" />
   <title>Souls Chess 3D</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230c0a10'/%3E%3Ctext x='16' y='23' font-size='20' text-anchor='middle' fill='%23f59536'%3E%E2%99%94%3C/text%3E%3C/svg%3E" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <style>
     :root {
-      --bg: #08070b;
-      --surface: #121017;
-      --border: rgba(204, 168, 114, 0.24);
-      --border-strong: rgba(240, 184, 102, 0.68);
-      --text: #eee4d4;
-      --text-muted: #9e9384;
-      --ember: #f59536;
-      --abyss: #5cbfff;
-      --danger: #df5c5c;
-      --target: 40px;
+      --bg: #07060a;
+      --ink: #efe4cf;
+      --ink-muted: #a69882;
+      --ink-dim: #796d5c;
+      --gold: #d5ab66;
+      --gold-bright: #f3d293;
+      --gold-line: rgba(213, 171, 102, 0.42);
+      --gold-line-soft: rgba(213, 171, 102, 0.20);
+      --ember: #f29a3e;
+      --abyss: #66c2ff;
+      --crimson: #d64742;
+      --smoke: rgba(9, 7, 12, 0.84);
+      --smoke-deep: rgba(7, 6, 10, 0.94);
+      --font-serif: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, "Times New Roman", serif;
+      --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --target: 42px;
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-right: env(safe-area-inset-right, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+      --safe-left: env(safe-area-inset-left, 0px);
     }
+
     @media (pointer: coarse) {
       :root { --target: 44px; }
     }
@@ -27,183 +46,36 @@
     html, body {
       margin: 0;
       padding: 0;
-      height: 100%;
-      background: radial-gradient(circle at 50% 0%, #15111b 0%, var(--bg) 72%);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      -webkit-tap-highlight-color: transparent;
-      overflow-wrap: break-word;
-    }
-
-    .shell {
-      height: 100dvh;
-      max-height: 100dvh;
       width: 100%;
-      max-width: 560px;
-      margin: 0 auto;
-      display: flex;
-      flex-direction: column;
-      gap: 0.36rem;
-      padding:
-        max(0.4rem, env(safe-area-inset-top, 0px))
-        max(0.48rem, env(safe-area-inset-right, 0px))
-        max(0.46rem, env(safe-area-inset-bottom, 0px))
-        max(0.48rem, env(safe-area-inset-left, 0px));
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-ui);
+      -webkit-tap-highlight-color: transparent;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
     }
 
-    /* Top Turn Bar + AI Difficulty Selector */
-    .hud-top {
-      flex: 0 0 auto;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.4rem;
-      padding: 0.4rem 0.52rem;
-      border-radius: 0.65rem;
-      background: linear-gradient(180deg, rgba(25, 21, 31, 0.96) 0%, rgba(16, 14, 21, 0.98) 100%);
-      border: 1px solid var(--border);
-    }
+    [hidden] { display: none !important; }
 
-    .turn-cluster {
-      display: flex;
-      align-items: center;
-      gap: 0.48rem;
-      min-inline-size: 0;
-    }
-
-    .turn-orb {
-      width: 11px;
-      height: 11px;
-      border-radius: 999px;
-      flex: none;
-      background: var(--ember);
-      box-shadow: 0 0 10px rgba(245, 149, 54, 0.78);
-      transition: background 180ms ease, box-shadow 180ms ease;
-    }
-    .turn-orb.black {
-      background: var(--abyss);
-      box-shadow: 0 0 10px rgba(92, 191, 255, 0.78);
-    }
-    .turn-orb.check {
-      background: var(--danger);
-      box-shadow: 0 0 12px rgba(223, 92, 92, 0.92);
-    }
-
-    .turn-meta { min-inline-size: 0; }
-    .turn-title {
-      margin: 0;
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: 0.03em;
-      text-transform: uppercase;
-      color: #f4e7cf;
-      line-height: 1.2;
-      text-wrap: balance;
-    }
-    .turn-sub {
-      margin: 0.06rem 0 0;
-      font-size: 11px;
-      color: var(--text-muted);
-      line-height: 1.2;
-    }
-
-    .ai-seg {
-      display: inline-flex;
-      align-items: center;
-      background: rgba(9, 8, 13, 0.88);
-      border: 1px solid var(--border);
-      border-radius: 0.5rem;
-      padding: 2px;
-      gap: 2px;
-      flex: none;
-    }
-    .ai-btn {
-      min-block-size: 32px;
-      min-inline-size: 34px;
-      padding: 0 0.42rem;
-      border: 0;
-      border-radius: 0.38rem;
-      background: transparent;
-      color: var(--text-muted);
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-      cursor: pointer;
-      font-family: inherit;
-      transition: background 140ms ease, color 140ms ease;
-    }
-    .ai-btn[aria-pressed="true"] {
-      background: linear-gradient(180deg, rgba(164, 84, 24, 0.95), rgba(98, 40, 11, 0.98));
-      color: #fff6e6;
-      box-shadow: 0 0 8px rgba(245, 149, 54, 0.28);
-    }
-    .ai-btn:focus-visible, .btn:focus-visible, .mini-pill-btn:focus-visible {
-      outline: 2px solid var(--ember);
+    button:focus-visible,
+    input:focus-visible {
+      outline: 1.5px solid var(--gold-bright);
       outline-offset: 2px;
     }
 
-    /* Captured Pieces & Material Advantage Strip */
-    .grave-strip {
-      flex: 0 0 auto;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.4rem;
-      padding: 0.22rem 0.48rem;
-      border-radius: 0.5rem;
-      background: rgba(16, 14, 20, 0.82);
-      border: 1px solid rgba(255, 255, 255, 0.07);
-      font-size: 12px;
-      color: var(--text-muted);
-    }
-    .grave-side {
-      display: flex;
-      align-items: center;
-      gap: 0.28rem;
-      min-inline-size: 0;
-    }
-    .grave-tag {
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: var(--ember);
-      flex: none;
-    }
-    .grave-tag.b { color: var(--abyss); }
-    .grave-pieces {
-      letter-spacing: -0.04em;
-      color: #dfd5c5;
-      font-size: 13px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .mat-badge {
-      font-size: 10.5px;
-      font-weight: 700;
-      padding: 0.05rem 0.32rem;
-      border-radius: 999px;
-      background: rgba(245, 149, 54, 0.18);
-      color: #f6c079;
-      flex: none;
-    }
-    .mat-badge.b {
-      background: rgba(92, 191, 255, 0.18);
-      color: #a9dfff;
-    }
-
-    /* 3D WebGL Stage */
+    /* Full-Bleed 100vw x 100dvh 3D Viewport */
     .stage {
-      position: relative;
-      flex: 1 1 0%;
-      min-block-size: 240px;
-      border-radius: 0.8rem;
-      border: 1px solid var(--border);
-      background: #09080d;
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100dvh;
+      background: var(--bg);
       overflow: hidden;
       isolation: isolate;
     }
+
     #glCanvas {
       position: absolute;
       inset: 0;
@@ -213,25 +85,16 @@
       touch-action: none;
       cursor: pointer;
     }
+
     .vignette {
       position: absolute;
       inset: 0;
       pointer-events: none;
       z-index: 2;
-      background: radial-gradient(ellipse 86% 80% at 50% 48%, transparent 54%, rgba(4, 3, 7, 0.65) 100%);
+      background:
+        radial-gradient(ellipse 88% 82% at 50% 48%, transparent 52%, rgba(4, 3, 7, 0.72) 100%);
     }
 
-    .stage-overlay-top, .stage-overlay-bottom {
-      position: absolute;
-      left: 0.45rem;
-      right: 0.45rem;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.35rem;
-      z-index: 4;
-      pointer-events: none;
-    }
     .impact-flash {
       position: absolute;
       inset: 0;
@@ -252,148 +115,736 @@
       opacity: 1;
       transition: opacity 40ms ease-out;
     }
-    .stage-overlay-top { top: 0.45rem; }
-    .stage-overlay-bottom { bottom: 0.45rem; }
 
-    .pill {
-      display: inline-flex;
+    /* Engraved Antique-Gold Hairline Divider */
+    .gold-rule {
+      width: 100%;
+      height: 1px;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(213, 171, 102, 0.25) 18%,
+        rgba(243, 210, 147, 0.75) 50%,
+        rgba(213, 171, 102, 0.25) 82%,
+        transparent 100%
+      );
+      flex: none;
+    }
+
+    /* ============================================================
+       DARK SOULS VERTICAL SERIF MAIN MENU (OVER ORBITING 3D SCENE)
+       ============================================================ */
+    .title-hub {
+      position: fixed;
+      inset: 0;
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
       align-items: center;
-      gap: 0.3rem;
-      padding: 0.2rem 0.5rem;
-      border-radius: 999px;
-      background: rgba(11, 10, 15, 0.82);
-      border: 1px solid rgba(255, 255, 255, 0.13);
-      color: #ece3d4;
+      justify-content: space-between;
+      padding:
+        max(2.1rem, calc(var(--safe-top) + 1.35rem))
+        max(1rem, var(--safe-right))
+        max(1.25rem, calc(var(--safe-bottom) + 0.8rem))
+        max(1rem, var(--safe-left));
+      background:
+        linear-gradient(
+          180deg,
+          rgba(5, 4, 8, 0.82) 0%,
+          rgba(5, 4, 8, 0.32) 24%,
+          rgba(5, 4, 8, 0.12) 48%,
+          rgba(5, 4, 8, 0.62) 72%,
+          rgba(4, 3, 7, 0.90) 100%
+        );
+      opacity: 1;
+      transition: opacity 280ms ease;
+    }
+    .title-hub.closing {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .title-crest {
+      width: min(92vw, 390px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 0.42rem;
+    }
+    .title-eyebrow {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 10.5px;
+      letter-spacing: 0.32em;
+      text-indent: 0.32em;
+      text-transform: uppercase;
+      color: rgba(213, 171, 102, 0.78);
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.95);
+    }
+    .title-wordmark {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: clamp(29px, 8.6vw, 44px);
+      font-weight: 400;
+      letter-spacing: 0.22em;
+      text-indent: 0.22em;
+      text-transform: uppercase;
+      line-height: 1.08;
+      color: #f4d89e;
+      text-shadow:
+        0 0 26px rgba(226, 152, 54, 0.42),
+        0 3px 16px rgba(0, 0, 0, 0.98);
+    }
+    .title-sub {
+      margin: 0;
+      font-family: var(--font-serif);
       font-size: 11px;
-      font-weight: 600;
+      letter-spacing: 0.2em;
+      text-indent: 0.2em;
+      text-transform: uppercase;
+      color: rgba(224, 211, 188, 0.72);
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.95);
+    }
+
+    .title-lower {
+      width: min(92vw, 340px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.95rem;
+    }
+
+    .souls-menu {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 0.22rem;
+    }
+
+    .ribbon-item {
+      position: relative;
+      width: 100%;
+      min-block-size: 46px;
+      padding: 0.56rem 1.25rem;
+      border: 0;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(8, 6, 12, 0.62) 18%,
+        rgba(12, 9, 16, 0.78) 50%,
+        rgba(8, 6, 12, 0.62) 82%,
+        transparent 100%
+      );
+      color: #e6dac4;
+      font-family: var(--font-serif);
+      font-size: 15px;
+      font-weight: 400;
+      letter-spacing: 0.22em;
+      text-indent: 0.22em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.14rem;
+      transition: color 160ms ease, background 160ms ease, letter-spacing 180ms ease;
+    }
+    .ribbon-item::before,
+    .ribbon-item::after {
+      content: "";
+      position: absolute;
+      left: 10%;
+      right: 10%;
+      height: 1px;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(213, 171, 102, 0.28) 28%,
+        rgba(213, 171, 102, 0.44) 50%,
+        rgba(213, 171, 102, 0.28) 72%,
+        transparent 100%
+      );
+      opacity: 0.42;
+      transition: opacity 160ms ease, left 180ms ease, right 180ms ease;
+    }
+    .ribbon-item::before { top: 0; }
+    .ribbon-item::after { bottom: 0; }
+
+    .ribbon-item:hover,
+    .ribbon-item:focus-visible,
+    .ribbon-item:active {
+      color: #fff2d4;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(64, 34, 14, 0.45) 20%,
+        rgba(96, 52, 18, 0.62) 50%,
+        rgba(64, 34, 14, 0.45) 80%,
+        transparent 100%
+      );
+    }
+    .ribbon-item:hover::before,
+    .ribbon-item:hover::after,
+    .ribbon-item:focus-visible::before,
+    .ribbon-item:focus-visible::after,
+    .ribbon-item:active::before,
+    .ribbon-item:active::after {
+      left: 4%;
+      right: 4%;
+      opacity: 1;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(213, 171, 102, 0.52) 22%,
+        rgba(255, 224, 152, 0.92) 50%,
+        rgba(213, 171, 102, 0.52) 78%,
+        transparent 100%
+      );
+    }
+
+    .ribbon-item.featured {
+      color: #f7da9e;
+      text-shadow: 0 0 16px rgba(242, 154, 62, 0.42);
+    }
+    .ribbon-item.featured::before,
+    .ribbon-item.featured::after {
+      opacity: 0.85;
+    }
+
+    .ribbon-sub {
+      font-family: var(--font-ui);
+      font-size: 10.5px;
+      letter-spacing: 0.12em;
+      text-indent: 0.12em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+
+    .title-footnote {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 10.5px;
+      letter-spacing: 0.14em;
+      color: rgba(182, 168, 146, 0.68);
+      text-align: center;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+    }
+
+    /* ============================================================
+       MINIMAL TRANSLUCENT EDGE HUD RIBBONS (IN-MATCH)
+       ============================================================ */
+    .edge-top {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 6;
+      pointer-events: none;
+      padding:
+        max(0.45rem, var(--safe-top))
+        max(0.65rem, var(--safe-right))
+        0.55rem
+        max(0.65rem, var(--safe-left));
+      background: linear-gradient(
+        180deg,
+        rgba(6, 5, 9, 0.88) 0%,
+        rgba(6, 5, 9, 0.58) 64%,
+        rgba(6, 5, 9, 0) 100%
+      );
+      display: flex;
+      flex-direction: column;
+      gap: 0.28rem;
+    }
+
+    .edge-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    .turn-cluster {
+      display: flex;
+      align-items: center;
+      gap: 0.52rem;
+      min-inline-size: 0;
+    }
+
+    .turn-sigil {
+      width: 10px;
+      height: 10px;
+      transform: rotate(45deg);
+      flex: none;
+      background: var(--ember);
+      border: 1px solid rgba(255, 232, 186, 0.85);
+      box-shadow: 0 0 12px rgba(242, 154, 62, 0.78);
+      transition: background 180ms ease, box-shadow 180ms ease;
+    }
+    .turn-sigil.black {
+      background: var(--abyss);
+      border-color: rgba(210, 240, 255, 0.85);
+      box-shadow: 0 0 12px rgba(102, 194, 255, 0.78);
+    }
+    .turn-sigil.check {
+      background: var(--crimson);
+      border-color: rgba(255, 196, 194, 0.9);
+      box-shadow: 0 0 14px rgba(214, 71, 66, 0.95);
+    }
+
+    .turn-meta { min-inline-size: 0; }
+    .turn-title {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 14px;
+      font-weight: 400;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #f3e2c2;
+      line-height: 1.15;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.92);
       white-space: nowrap;
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-      max-width: 58%;
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .pill-dot {
+    .turn-sub {
+      margin: 0.1rem 0 0;
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      line-height: 1.15;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+    }
+
+    .edge-icon-btn {
+      pointer-events: auto;
+      min-block-size: var(--target);
+      min-inline-size: var(--target);
+      padding: 0 0.6rem;
+      border: 1px solid var(--gold-line);
+      background: rgba(10, 8, 14, 0.72);
+      color: #efe2c6;
+      font-family: var(--font-serif);
+      font-size: 12px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+      flex: none;
+      clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
+      transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+    }
+    .edge-icon-btn:hover,
+    .edge-icon-btn:active {
+      border-color: var(--gold-bright);
+      background: rgba(88, 48, 18, 0.78);
+      color: #fff6e4;
+    }
+    .edge-icon-btn svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: square;
+    }
+
+    /* Captured Pieces Ribbon (ultra-slim translucent strip) */
+    .grave-ribbon {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.16rem 0.1rem 0;
+      border-top: 1px solid rgba(213, 171, 102, 0.18);
+      font-size: 12px;
+      color: var(--ink-muted);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.95);
+    }
+    .grave-side {
+      display: flex;
+      align-items: center;
+      gap: 0.28rem;
+      min-inline-size: 0;
+    }
+    .grave-tag {
+      font-family: var(--font-serif);
+      font-size: 10px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--gold);
+      flex: none;
+    }
+    .grave-tag.b { color: var(--abyss); }
+    .grave-pieces {
+      letter-spacing: -0.04em;
+      color: #e4d9c4;
+      font-size: 13px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mat-delta {
+      font-size: 10.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--gold-bright);
+      flex: none;
+    }
+    .mat-delta.b { color: #9cd8ff; }
+
+    /* Bottom Translucent Edge HUD Ribbon */
+    .edge-bottom {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 6;
+      pointer-events: none;
+      padding:
+        0.5rem
+        max(0.5rem, var(--safe-right))
+        max(0.42rem, var(--safe-bottom))
+        max(0.5rem, var(--safe-left));
+      background: linear-gradient(
+        0deg,
+        rgba(5, 4, 8, 0.92) 0%,
+        rgba(5, 4, 8, 0.62) 64%,
+        rgba(5, 4, 8, 0) 100%
+      );
+      display: flex;
+      flex-direction: column;
+      gap: 0.34rem;
+    }
+
+    .status-whisper {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.14rem 0.2rem;
+      font-size: 11px;
+      color: #dfd3bd;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98);
+    }
+    .status-whisper-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.34rem;
+      min-inline-size: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .whisper-diamond {
       width: 6px;
       height: 6px;
-      border-radius: 999px;
+      transform: rotate(45deg);
       background: var(--ember);
       flex: none;
     }
-    .pill-dot.abyss { background: var(--abyss); }
-
-    .cam-pills {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.24rem;
-      pointer-events: auto;
+    .whisper-diamond.abyss { background: var(--abyss); }
+    .status-whisper-right {
       flex: none;
-    }
-    .mini-pill-btn {
-      min-block-size: 30px;
-      padding: 0.2rem 0.5rem;
-      border-radius: 999px;
-      border: 1px solid rgba(204, 168, 114, 0.28);
-      background: rgba(15, 13, 20, 0.88);
-      color: #c7bdb0;
+      font-family: var(--font-serif);
       font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-      font-family: inherit;
-      display: inline-flex;
-      align-items: center;
-      gap: 0.28rem;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
       white-space: nowrap;
-      transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
-    }
-    .mini-pill-btn[aria-pressed="true"] {
-      border-color: var(--border-strong);
-      color: #fff3dd;
-      background: rgba(114, 54, 18, 0.88);
-    }
-    .mini-pill-btn.danger-toggle .danger-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 999px;
-      background: rgba(223, 92, 92, 0.55);
-      flex: none;
-    }
-    .mini-pill-btn.danger-toggle[aria-pressed="true"] {
-      border-color: rgba(240, 86, 96, 0.88);
-      background: rgba(126, 20, 30, 0.92);
-      color: #ffe8ea;
-      box-shadow: 0 0 10px rgba(220, 46, 60, 0.38);
-    }
-    .mini-pill-btn.danger-toggle[aria-pressed="true"] .danger-dot {
-      background: #ff5864;
-      box-shadow: 0 0 7px rgba(255, 88, 100, 0.92);
     }
 
-    /* Action-Cam Duel Cinematic HUD Strip (leaves 3D battle unobstructed in center) */
-    .duel-hud {
+    .hud-rail {
+      pointer-events: auto;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid var(--gold-line);
+      border-bottom: 1px solid var(--gold-line-soft);
+      background: linear-gradient(
+        90deg,
+        rgba(8, 7, 12, 0.62) 0%,
+        rgba(12, 10, 17, 0.86) 50%,
+        rgba(8, 7, 12, 0.62) 100%
+      );
+    }
+
+    .rail-btn {
+      position: relative;
+      min-block-size: var(--target);
+      padding: 0.25rem 0.14rem;
+      border: 0;
+      background: transparent;
+      color: #d6cab4;
+      font-family: var(--font-serif);
+      font-size: 10px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.22rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .rail-btn + .rail-btn::before {
+      content: "";
       position: absolute;
+      left: 0;
+      top: 20%;
+      bottom: 20%;
+      width: 1px;
+      background: var(--gold-line-soft);
+    }
+    .rail-btn:hover,
+    .rail-btn:active {
+      background: rgba(124, 68, 24, 0.28);
+      color: #fff3da;
+    }
+    .rail-btn:disabled {
+      opacity: 0.36;
+      cursor: not-allowed;
+    }
+    .rail-btn[aria-pressed="true"] {
+      color: var(--gold-bright);
+      background: linear-gradient(180deg, rgba(132, 72, 22, 0.34), rgba(74, 34, 10, 0.24));
+    }
+    .rail-btn.danger-toggle .danger-pip {
+      width: 5px;
+      height: 5px;
+      transform: rotate(45deg);
+      background: rgba(214, 71, 66, 0.55);
+      flex: none;
+    }
+    .rail-btn.danger-toggle[aria-pressed="true"] {
+      color: #ffd9d6;
+      background: linear-gradient(180deg, rgba(134, 24, 30, 0.58), rgba(78, 12, 18, 0.42));
+    }
+    .rail-btn.danger-toggle[aria-pressed="true"] .danger-pip {
+      background: #ff5b57;
+      box-shadow: 0 0 8px rgba(255, 91, 87, 0.95);
+    }
+
+    /* ============================================================
+       INTERACTIVE DUEL SHOWCASE SANDBOX HUD
+       ============================================================ */
+    .showcase-bottom {
+      gap: 0.4rem;
+      padding-top: 0.7rem;
+    }
+    .showcase-nameplate {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 0.12rem;
+    }
+    .showcase-champ-name {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 16px;
+      font-weight: 400;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #f6dc9f;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.98);
+    }
+    .showcase-champ-meta {
+      margin: 0;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.98);
+    }
+
+    .showcase-controls {
+      pointer-events: auto;
+      width: min(100%, 440px);
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.34rem;
+    }
+
+    .gothic-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      border: 1px solid var(--gold-line-soft);
+      background: rgba(10, 8, 14, 0.80);
+    }
+    .gothic-tabs.cols-3 {
+      grid-template-columns: repeat(3, 1fr);
+    }
+    .gothic-tab {
+      min-block-size: 36px;
+      border: 0;
+      border-right: 1px solid var(--gold-line-soft);
+      background: transparent;
+      color: var(--ink-muted);
+      font-family: var(--font-serif);
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .gothic-tab:last-child { border-right: 0; }
+    .gothic-tab[aria-pressed="true"] {
+      color: #fff3da;
+      background: linear-gradient(180deg, rgba(142, 76, 24, 0.62) 0%, rgba(78, 36, 12, 0.72) 100%);
+      box-shadow: inset 0 -1.5px 0 var(--gold-bright);
+    }
+    .gothic-tab[data-showcase-side="black"][aria-pressed="true"] {
+      color: #e4f4ff;
+      background: linear-gradient(180deg, rgba(28, 74, 122, 0.64) 0%, rgba(14, 38, 68, 0.76) 100%);
+      box-shadow: inset 0 -1.5px 0 var(--abyss);
+    }
+
+    .showcase-roster {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      border: 1px solid var(--gold-line-soft);
+      background: rgba(10, 8, 14, 0.82);
+    }
+    .showcase-unit-btn {
+      min-block-size: 44px;
+      padding: 0.2rem 0.1rem;
+      border: 0;
+      border-right: 1px solid var(--gold-line-soft);
+      background: transparent;
+      color: var(--ink-muted);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.08rem;
+      font-family: var(--font-serif);
+      transition: background 140ms ease, color 140ms ease;
+    }
+    .showcase-unit-btn:last-child { border-right: 0; }
+    .showcase-unit-btn .sc-glyph {
+      font-size: 17px;
+      line-height: 1;
+    }
+    .showcase-unit-btn .sc-lbl {
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .showcase-unit-btn[aria-pressed="true"] {
+      color: #fff4dd;
+      background: linear-gradient(180deg, rgba(146, 78, 24, 0.62), rgba(74, 34, 12, 0.72));
+      box-shadow: inset 0 -2px 0 var(--gold-bright);
+    }
+
+    .showcase-action-row {
+      display: flex;
+      gap: 0.4rem;
+    }
+
+    /* ============================================================
+       ACTION-CAM DUEL CINEMATIC HUD
+       ============================================================ */
+    .duel-hud {
+      position: fixed;
       inset: 0;
-      z-index: 6;
+      z-index: 8;
       display: none;
       flex-direction: column;
       justify-content: space-between;
-      padding: 0.5rem;
+      padding:
+        max(0.75rem, calc(var(--safe-top) + 0.35rem))
+        max(0.8rem, var(--safe-right))
+        max(0.85rem, calc(var(--safe-bottom) + 0.35rem))
+        max(0.8rem, var(--safe-left));
       pointer-events: none;
-      background:
-        linear-gradient(180deg, rgba(6, 5, 9, 0.72) 0%, transparent 24%, transparent 74%, rgba(6, 5, 9, 0.78) 100%);
+      background: linear-gradient(
+        180deg,
+        rgba(5, 4, 8, 0.80) 0%,
+        transparent 22%,
+        transparent 76%,
+        rgba(5, 4, 8, 0.84) 100%
+      );
     }
     .duel-hud.active { display: flex; }
     .duel-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 0.4rem;
+      gap: 0.5rem;
     }
     .duel-kicker {
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
+      font-family: var(--font-serif);
+      font-size: 13px;
+      letter-spacing: 0.2em;
       text-transform: uppercase;
-      color: #ffbe66;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+      color: var(--gold-bright);
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.95);
     }
     .duel-skip {
       pointer-events: auto;
-      min-block-size: 34px;
-      padding: 0.22rem 0.68rem;
-      border-radius: 999px;
-      border: 1px solid rgba(246, 178, 92, 0.65);
-      background: rgba(24, 18, 28, 0.92);
-      color: #fff4df;
+      min-block-size: 38px;
+      padding: 0.25rem 0.85rem;
+      border: 1px solid var(--gold-line);
+      background: rgba(12, 9, 16, 0.84);
+      color: #fff2d6;
+      font-family: var(--font-serif);
       font-size: 11.5px;
-      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
       cursor: pointer;
-      font-family: inherit;
+      clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
     }
     .duel-bottom {
       display: flex;
       justify-content: center;
     }
+    .duel-caption {
+      padding: 0.34rem 1.4rem;
+      background: linear-gradient(
+        90deg,
+        transparent 0%,
+        rgba(8, 6, 12, 0.84) 20%,
+        rgba(8, 6, 12, 0.84) 80%,
+        transparent 100%
+      );
+      border-top: 1px solid var(--gold-line-soft);
+      border-bottom: 1px solid var(--gold-line-soft);
+      font-family: var(--font-serif);
+      font-size: 12.5px;
+      letter-spacing: 0.12em;
+      color: #f3e4c7;
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.95);
+    }
 
-    /* Checkmate / Draw Overlay */
-    /* Iconic Souls Full-Width Cinematic Banners (CHECK / PROMOTION / YOU DIED / VICTORY) */
+    /* ============================================================
+       ICONIC SOULS BANNERS & GAME OVER OVERLAY
+       ============================================================ */
     .souls-banner {
-      position: absolute;
+      position: fixed;
       inset-inline: 0;
       top: 50%;
       transform: translateY(-50%);
-      z-index: 6;
+      z-index: 9;
       pointer-events: none;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 1.05rem 1rem;
+      padding: 1.15rem 1rem;
       background: linear-gradient(
         180deg,
         rgba(5, 4, 8, 0) 0%,
-        rgba(5, 4, 8, 0.86) 22%,
-        rgba(5, 4, 8, 0.90) 78%,
+        rgba(5, 4, 8, 0.88) 22%,
+        rgba(5, 4, 8, 0.92) 78%,
         rgba(5, 4, 8, 0) 100%
       );
       opacity: 0;
@@ -402,15 +853,15 @@
     .souls-banner.show { opacity: 1; }
     .souls-banner-text {
       margin: 0;
-      font-family: Georgia, "Times New Roman", serif;
-      font-size: clamp(22px, 6.8vw, 34px);
+      font-family: var(--font-serif);
+      font-size: clamp(24px, 7.2vw, 38px);
       font-weight: 400;
       letter-spacing: 0.24em;
       text-transform: uppercase;
       text-align: center;
       text-indent: 0.24em;
       color: #f3c46b;
-      text-shadow: 0 0 18px rgba(245, 165, 58, 0.55), 0 2px 10px rgba(0, 0, 0, 0.95);
+      text-shadow: 0 0 20px rgba(245, 165, 58, 0.58), 0 2px 12px rgba(0, 0, 0, 0.98);
       transform: scaleX(0.96);
       transition: transform 950ms cubic-bezier(0.16, 1, 0.3, 1), letter-spacing 950ms cubic-bezier(0.16, 1, 0.3, 1);
     }
@@ -421,31 +872,30 @@
     }
     .souls-banner.check .souls-banner-text {
       color: #d9433b;
-      text-shadow: 0 0 22px rgba(217, 50, 42, 0.68), 0 2px 10px rgba(0, 0, 0, 0.98);
+      text-shadow: 0 0 22px rgba(217, 50, 42, 0.7), 0 2px 10px rgba(0, 0, 0, 0.98);
     }
     .souls-banner.promote .souls-banner-text {
       color: #ffd984;
-      text-shadow: 0 0 24px rgba(255, 200, 96, 0.72), 0 2px 10px rgba(0, 0, 0, 0.98);
+      text-shadow: 0 0 24px rgba(255, 200, 96, 0.75), 0 2px 10px rgba(0, 0, 0, 0.98);
     }
     .souls-banner-sub {
-      margin: 0.22rem 0 0;
+      margin: 0.24rem 0 0;
+      font-family: var(--font-serif);
       font-size: 11px;
-      letter-spacing: 0.16em;
+      letter-spacing: 0.18em;
       text-transform: uppercase;
-      color: rgba(236, 224, 205, 0.82);
+      color: rgba(236, 224, 205, 0.84);
     }
 
     .gameover-overlay {
-      position: absolute;
+      position: fixed;
       inset: 0;
-      z-index: 7;
+      z-index: 12;
       display: none;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      background: radial-gradient(circle at 50% 50%, rgba(10, 7, 12, 0.52) 0%, rgba(4, 3, 7, 0.84) 100%);
-      backdrop-filter: blur(2.5px);
-      -webkit-backdrop-filter: blur(2.5px);
+      background: radial-gradient(circle at 50% 50%, rgba(10, 7, 12, 0.52) 0%, rgba(4, 3, 7, 0.86) 100%);
       animation: soulsOverlayFade 520ms ease-out;
     }
     @keyframes soulsOverlayFade {
@@ -453,26 +903,26 @@
       to { opacity: 1; }
     }
     .gameover-overlay.active { display: flex; }
-    .gameover-card {
+    .gameover-ribbon {
       width: 100%;
-      padding: 1.5rem 1rem 1.35rem;
+      padding: 1.7rem 1rem 1.5rem;
       background: linear-gradient(
         180deg,
         rgba(4, 3, 7, 0) 0%,
-        rgba(6, 5, 10, 0.92) 18%,
-        rgba(6, 5, 10, 0.95) 82%,
+        rgba(6, 5, 10, 0.93) 18%,
+        rgba(6, 5, 10, 0.96) 82%,
         rgba(4, 3, 7, 0) 100%
       );
       text-align: center;
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 0.65rem;
+      gap: 0.72rem;
     }
     .gameover-title {
       margin: 0;
-      font-family: Georgia, "Times New Roman", serif;
-      font-size: clamp(24px, 7.2vw, 36px);
+      font-family: var(--font-serif);
+      font-size: clamp(26px, 7.6vw, 40px);
       font-weight: 400;
       letter-spacing: 0.24em;
       text-indent: 0.24em;
@@ -495,260 +945,388 @@
     }
     .gameover-sub {
       margin: 0;
-      font-size: 12px;
-      letter-spacing: 0.06em;
-      color: var(--text-muted);
-      max-width: 280px;
+      font-family: var(--font-serif);
+      font-size: 12.5px;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
+      max-width: 300px;
+    }
+    .gameover-stats {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem 1.05rem;
+      padding: 0.42rem 1.2rem;
+      border-top: 1px solid var(--gold-line-soft);
+      border-bottom: 1px solid var(--gold-line-soft);
+      font-size: 11.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .gameover-stat strong {
+      color: var(--gold-bright);
+      font-weight: 600;
+    }
+    .gameover-stat.abyss strong {
+      color: var(--abyss);
     }
 
-    /* Loading Overlay */
+    /* ============================================================
+       LOADING & ERROR OVERLAYS
+       ============================================================ */
     #loader {
-      position: absolute;
+      position: fixed;
       inset: 0;
-      z-index: 9;
+      z-index: 25;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 0.65rem;
+      gap: 0.7rem;
       padding: 1.5rem;
-      background: rgba(8, 7, 11, 0.94);
-      color: #ece2d0;
+      background: radial-gradient(circle at 50% 42%, #151018 0%, #07060a 75%);
+      color: var(--ink);
       text-align: center;
     }
     .loader-title {
       margin: 0;
-      font-size: 14px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
+      font-family: var(--font-serif);
+      font-size: 20px;
+      font-weight: 400;
+      letter-spacing: 0.26em;
+      text-indent: 0.26em;
       text-transform: uppercase;
-      color: #f6e6c8;
+      color: var(--gold-bright);
     }
     .loader-sub {
       margin: 0;
-      font-size: 12px;
-      color: var(--text-muted);
+      font-size: 11.5px;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
     }
     .loader-bar-track {
       width: min(220px, 72%);
-      height: 6px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.1);
+      height: 3px;
+      background: rgba(213, 171, 102, 0.16);
       overflow: hidden;
     }
     .loader-bar-fill {
       width: 4%;
       height: 100%;
-      border-radius: 999px;
-      background: linear-gradient(90deg, #c7621a, #ffbe5c);
+      background: linear-gradient(90deg, #a65218, #f3d293);
       transition: width 160ms ease;
     }
 
     #errBox {
       display: none;
-      position: absolute;
-      inset: 0.65rem;
-      z-index: 12;
-      background: rgba(34, 9, 12, 0.96);
-      border: 1px solid #d45b5b;
-      border-radius: 0.55rem;
+      position: fixed;
+      inset: 1rem;
+      z-index: 40;
+      background: rgba(28, 8, 11, 0.96);
+      border: 1px solid var(--crimson);
       color: #ffe6e6;
-      padding: 0.75rem;
+      padding: 0.85rem;
       font-size: 12px;
       overflow: auto;
     }
 
-    /* Bottom Primary Action Deck */
-    .deck {
-      flex: 0 0 auto;
-      display: flex;
-      gap: 0.32rem;
-      width: 100%;
-    }
-    .btn {
+    /* ============================================================
+       ENGRAVED GOTHIC BUTTONS (SHARP CHAMFERED, ZERO PILLS)
+       ============================================================ */
+    .gothic-btn {
       min-block-size: var(--target);
-      min-inline-size: var(--target);
-      flex: 1 1 0%;
+      padding: 0.42rem 0.95rem;
+      border: 1px solid var(--gold-line);
+      background: linear-gradient(180deg, rgba(24, 20, 29, 0.94) 0%, rgba(13, 11, 18, 0.98) 100%);
+      color: #eadec8;
+      font-family: var(--font-serif);
+      font-size: 12px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 0.32rem;
-      padding: 0.32rem 0.5rem;
-      border-radius: 0.52rem;
-      border: 1px solid var(--border);
-      background: linear-gradient(180deg, rgba(28, 23, 34, 0.96) 0%, rgba(19, 16, 24, 0.98) 100%);
-      color: #e4dbcc;
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.02em;
-      cursor: pointer;
+      gap: 0.35rem;
       white-space: nowrap;
-      font-family: inherit;
-      transition: border-color 140ms ease, background 140ms ease;
+      clip-path: polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px);
+      transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
     }
-    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
-    .btn svg {
-      width: 15px;
-      height: 15px;
-      flex: none;
-      stroke: currentColor;
-      fill: none;
-      stroke-width: 1.9;
-      stroke-linecap: round;
-      stroke-linejoin: round;
-    }
-    .btn[aria-pressed="true"] {
-      background: linear-gradient(180deg, rgba(164, 82, 24, 0.96) 0%, rgba(98, 39, 11, 0.98) 100%);
-      border-color: rgba(246, 178, 92, 0.85);
+    .gothic-btn:hover,
+    .gothic-btn:active {
+      border-color: var(--gold-bright);
+      background: linear-gradient(180deg, rgba(72, 42, 18, 0.92) 0%, rgba(36, 20, 10, 0.96) 100%);
       color: #fff6e6;
-      box-shadow: 0 0 12px rgba(214, 108, 30, 0.28);
     }
-    .btn.danger {
-      border-color: rgba(223, 92, 92, 0.55);
-      background: rgba(108, 24, 28, 0.92);
-      color: #ffe8e8;
+    .gothic-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
     }
-    .btn.btn-icon {
-      flex: 0 0 auto;
-      width: var(--target);
-      padding: 0;
+    .gothic-btn.primary {
+      border-color: rgba(243, 210, 147, 0.78);
+      background: linear-gradient(180deg, rgba(138, 72, 22, 0.94) 0%, rgba(74, 34, 11, 0.98) 100%);
+      color: #fff6e4;
+      box-shadow: inset 0 0 14px rgba(242, 154, 62, 0.22);
     }
-    .btn.btn-icon[aria-pressed="true"] {
-      background: linear-gradient(180deg, rgba(32, 26, 39, 0.96) 0%, rgba(21, 17, 27, 0.98) 100%);
-      border-color: rgba(245, 149, 54, 0.48);
-      color: #f6e7cb;
-      box-shadow: none;
+    .gothic-btn.danger {
+      border-color: rgba(214, 71, 66, 0.65);
+      background: linear-gradient(180deg, rgba(108, 22, 26, 0.94) 0%, rgba(56, 12, 16, 0.98) 100%);
+      color: #ffe8e6;
     }
-    .btn.btn-icon[aria-pressed="false"] {
-      opacity: 0.62;
-      color: var(--text-muted);
-    }
-    .btn.btn-icon .icon-off { display: none; }
-    .btn.btn-icon[aria-pressed="false"] .icon-on { display: none; }
-    .btn.btn-icon[aria-pressed="false"] .icon-off { display: block; }
+    .gothic-btn.grow { flex: 1 1 auto; }
 
-    /* Native Modal Dialogs (Modern Web Guidance) */
-    dialog {
-      width: min(92vw, 360px);
+    /* ============================================================
+       SHARP CHAMFERED GOTHIC MODAL DIALOGS (MODERN WEB GUIDANCE)
+       ============================================================ */
+    dialog.souls-dialog {
+      width: min(92vw, 376px);
+      max-height: min(86dvh, 680px);
+      margin: auto;
       padding: 0;
-      border: 1px solid rgba(236, 178, 96, 0.48);
-      border-radius: 0.82rem;
-      background: linear-gradient(180deg, #1b1722 0%, #100e15 100%);
-      color: var(--text);
-      box-shadow: 0 24px 54px rgba(0, 0, 0, 0.85);
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      overflow: visible;
+      opacity: 0;
+      transition-property: opacity, transform, display, overlay;
+      transition-duration: 210ms;
+      transition-timing-function: ease-out;
+      transition-behavior: allow-discrete;
     }
-    dialog:modal { overscroll-behavior: contain; }
-    dialog::backdrop {
-      background: rgba(4, 3, 7, 0.78);
-      backdrop-filter: blur(4px);
-      -webkit-backdrop-filter: blur(4px);
-      overflow: hidden;
+    @media (prefers-reduced-motion: no-preference) {
+      dialog.souls-dialog {
+        transform: translateY(6px) scale(0.97);
+      }
+    }
+    dialog.souls-dialog[open] {
+      opacity: 1;
+    }
+    @starting-style {
+      dialog.souls-dialog[open] {
+        opacity: 0;
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      dialog.souls-dialog[open] {
+        transform: translateY(0) scale(1);
+      }
+      @starting-style {
+        dialog.souls-dialog[open] {
+          transform: translateY(6px) scale(0.97);
+        }
+      }
+    }
+
+    dialog.souls-dialog:modal {
       overscroll-behavior: contain;
     }
-    .dlg-body {
-      padding: 1rem;
+    dialog.souls-dialog::backdrop {
+      background: rgba(3, 2, 6, 0);
+      overflow: hidden;
+      overscroll-behavior: contain;
+      transition-property: background-color, display, overlay;
+      transition-duration: 210ms;
+      transition-timing-function: ease-out;
+      transition-behavior: allow-discrete;
+    }
+    dialog.souls-dialog[open]::backdrop {
+      background: rgba(3, 2, 6, 0.78);
+    }
+    @starting-style {
+      dialog.souls-dialog[open]::backdrop {
+        background: rgba(3, 2, 6, 0);
+      }
+    }
+
+    /* Double-Gold Chamfered Frame + 4 Engraved Corner Brackets */
+    .souls-frame {
+      position: relative;
+      padding: 1px;
+      background: linear-gradient(
+        145deg,
+        rgba(243, 210, 147, 0.75) 0%,
+        rgba(148, 114, 62, 0.36) 50%,
+        rgba(243, 210, 147, 0.68) 100%
+      );
+      clip-path: polygon(
+        12px 0, calc(100% - 12px) 0,
+        100% 12px, 100% calc(100% - 12px),
+        calc(100% - 12px) 100%, 12px 100%,
+        0 calc(100% - 12px), 0 12px
+      );
+      box-shadow: 0 26px 64px rgba(0, 0, 0, 0.94);
+    }
+
+    .souls-frame-inner {
+      position: relative;
+      padding: 1.15rem 1rem 1.05rem;
+      background:
+        /* 4 engraved gold corner brackets */
+        linear-gradient(var(--gold), var(--gold)) 7px 7px / 14px 1px no-repeat,
+        linear-gradient(var(--gold), var(--gold)) 7px 7px / 1px 14px no-repeat,
+        linear-gradient(var(--gold), var(--gold)) calc(100% - 7px) 7px / 14px 1px no-repeat,
+        linear-gradient(var(--gold), var(--gold)) calc(100% - 7px) 7px / 1px 14px no-repeat,
+        linear-gradient(var(--gold), var(--gold)) 7px calc(100% - 7px) / 14px 1px no-repeat,
+        linear-gradient(var(--gold), var(--gold)) 7px calc(100% - 7px) / 1px 14px no-repeat,
+        linear-gradient(var(--gold), var(--gold)) calc(100% - 7px) calc(100% - 7px) / 14px 1px no-repeat,
+        linear-gradient(var(--gold), var(--gold)) calc(100% - 7px) calc(100% - 7px) / 1px 14px no-repeat,
+        linear-gradient(180deg, #16121b 0%, #0b0910 100%);
+      clip-path: polygon(
+        11px 0, calc(100% - 11px) 0,
+        100% 11px, 100% calc(100% - 11px),
+        calc(100% - 11px) 100%, 11px 100%,
+        0 calc(100% - 11px), 0 11px
+      );
       display: flex;
       flex-direction: column;
-      gap: 0.75rem;
+      gap: 0.78rem;
+      max-height: min(85dvh, 672px);
     }
-    .dlg-title {
-      margin: 0;
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: #f8e9cd;
-      text-wrap: balance;
+    .souls-frame-inner::before {
+      content: "";
+      position: absolute;
+      inset: 5px;
+      border: 1px solid rgba(213, 171, 102, 0.22);
+      pointer-events: none;
     }
-    .dlg-desc {
-      margin: 0;
-      font-size: 12.5px;
-      line-height: 1.45;
-      color: var(--text-muted);
-      text-wrap: pretty;
-    }
-    .promo-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 0.45rem;
-    }
-    .promo-card {
-      min-block-size: 74px;
+
+    .dlg-header {
       display: flex;
       flex-direction: column;
       align-items: center;
-      justify-content: center;
-      gap: 0.2rem;
-      padding: 0.55rem 0.4rem;
-      border-radius: 0.6rem;
-      border: 1px solid var(--border);
-      background: rgba(24, 20, 31, 0.96);
-      color: var(--text);
-      cursor: pointer;
-      font-family: inherit;
+      text-align: center;
+      gap: 0.36rem;
     }
-    .promo-card:hover, .promo-card:focus-visible {
-      border-color: var(--ember);
-      background: rgba(132, 62, 18, 0.35);
-      outline: none;
-    }
-    .promo-glyph {
-      font-size: 28px;
-      line-height: 1;
-      color: #fff2d4;
-      text-shadow: 0 0 10px rgba(245, 149, 54, 0.65);
-    }
-    .promo-piece { font-size: 12.5px; font-weight: 700; }
-    .promo-hero { font-size: 10.5px; color: var(--text-muted); }
-
-    .dlg-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 0.45rem;
-      margin-top: 0.15rem;
-    }
-    .dlg-actions .btn { flex: 0 1 auto; padding-inline: 0.95rem; }
-
-    /* Audio & Quick-Settings Dialog */
-    .settings-head {
+    .dlg-header-row {
+      width: 100%;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 0.5rem;
     }
-    .mute-pill {
-      min-block-size: 32px;
-      padding: 0.25rem 0.65rem;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: rgba(24, 20, 31, 0.96);
-      color: #e4dbcc;
+    .dlg-title {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 16px;
+      font-weight: 400;
+      letter-spacing: 0.2em;
+      text-indent: 0.2em;
+      text-transform: uppercase;
+      color: var(--gold-bright);
+      text-wrap: balance;
+    }
+    .dlg-header-row .dlg-title {
+      text-indent: 0;
+      letter-spacing: 0.14em;
+      font-size: 15px;
+    }
+    .dlg-desc {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--ink-muted);
+      text-wrap: pretty;
+    }
+    .dlg-warn {
+      margin: 0;
+      padding: 0.42rem 0.58rem;
+      border-left: 2px solid var(--crimson);
+      background: rgba(120, 22, 26, 0.22);
       font-size: 11.5px;
-      font-weight: 700;
-      font-family: inherit;
+      line-height: 1.38;
+      color: #f3c4c2;
+    }
+
+    .dlg-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.48rem;
+      margin-top: 0.1rem;
+    }
+    .dlg-actions.center { justify-content: center; }
+
+    /* Pause Menu Vertical Gothic List */
+    .pause-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.18rem;
+    }
+    .pause-list .ribbon-item {
+      min-block-size: 44px;
+      font-size: 13.5px;
+      letter-spacing: 0.18em;
+      text-indent: 0.18em;
+    }
+
+    /* Promotion Grid (Sharp Chamfered Gothic Tiles) */
+    .promo-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0.48rem;
+    }
+    .promo-tile {
+      min-block-size: 76px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.18rem;
+      padding: 0.55rem 0.4rem;
+      border: 1px solid var(--gold-line);
+      background: rgba(20, 16, 26, 0.96);
+      color: var(--ink);
       cursor: pointer;
+      font-family: var(--font-serif);
+      clip-path: polygon(7px 0, calc(100% - 7px) 0, 100% 7px, 100% calc(100% - 7px), calc(100% - 7px) 100%, 7px 100%, 0 calc(100% - 7px), 0 7px);
+      transition: border-color 140ms ease, background 140ms ease;
     }
-    .mute-pill[aria-pressed="true"] {
-      border-color: rgba(223, 92, 92, 0.7);
-      background: rgba(114, 26, 30, 0.92);
-      color: #ffe8e8;
+    .promo-tile:hover,
+    .promo-tile:focus-visible {
+      border-color: var(--gold-bright);
+      background: rgba(118, 58, 18, 0.45);
     }
+    .promo-glyph {
+      font-size: 27px;
+      line-height: 1;
+      color: #fff2d4;
+      text-shadow: 0 0 10px rgba(242, 154, 62, 0.6);
+    }
+    .promo-piece {
+      font-size: 12.5px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+    .promo-hero {
+      font-family: var(--font-ui);
+      font-size: 10.5px;
+      color: var(--ink-muted);
+    }
+
+    /* Settings Controls */
     .setting-list {
       display: flex;
       flex-direction: column;
-      gap: 0.65rem;
+      gap: 0.62rem;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding-right: 0.12rem;
     }
     .setting-row {
       display: flex;
       flex-direction: column;
-      gap: 0.28rem;
+      gap: 0.24rem;
     }
     .setting-row-inline {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 0.5rem;
-      padding-top: 0.15rem;
+      padding: 0.25rem 0;
+      border-top: 1px solid var(--gold-line-soft);
+      border-bottom: 1px solid var(--gold-line-soft);
     }
     .setting-label-line {
       display: flex;
@@ -761,151 +1339,78 @@
     .setting-val {
       font-size: 11.5px;
       font-variant-numeric: tabular-nums;
-      color: var(--ember);
+      color: var(--gold-bright);
     }
     .setting-hint {
       font-size: 10.5px;
-      color: var(--text-muted);
+      color: var(--ink-muted);
     }
     .souls-range {
       width: 100%;
-      height: 28px;
+      height: 26px;
       margin: 0;
-      accent-color: var(--ember);
+      accent-color: var(--gold);
       cursor: pointer;
     }
-    .seg-group {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 0.28rem;
-      background: rgba(12, 10, 17, 0.92);
-      border: 1px solid var(--border);
-      border-radius: 0.52rem;
-      padding: 0.18rem;
-    }
-    .seg-btn {
-      min-block-size: 36px;
-      border: 0;
-      border-radius: 0.38rem;
-      background: transparent;
-      color: var(--text-muted);
-      font-size: 11.5px;
-      font-weight: 700;
-      font-family: inherit;
-      cursor: pointer;
-    }
-    .seg-btn[aria-pressed="true"] {
-      background: linear-gradient(180deg, rgba(164, 82, 24, 0.96) 0%, rgba(98, 39, 11, 0.98) 100%);
-      color: #fff6e6;
-    }
-    .toggle-chip {
+    .gothic-toggle {
       min-block-size: 34px;
-      min-inline-size: 62px;
-      padding: 0.2rem 0.7rem;
-      border-radius: 999px;
-      border: 1px solid var(--border);
-      background: rgba(24, 20, 31, 0.96);
-      color: var(--text-muted);
-      font-size: 11.5px;
-      font-weight: 700;
-      font-family: inherit;
+      min-inline-size: 66px;
+      padding: 0.2rem 0.65rem;
+      border: 1px solid var(--gold-line);
+      background: rgba(18, 15, 24, 0.94);
+      color: var(--ink-muted);
+      font-family: var(--font-serif);
+      font-size: 11px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
       cursor: pointer;
     }
-    .toggle-chip[aria-pressed="true"] {
-      border-color: rgba(246, 178, 92, 0.78);
-      background: rgba(144, 68, 20, 0.85);
+    .gothic-toggle[aria-pressed="true"] {
+      border-color: var(--gold-bright);
+      background: rgba(124, 62, 18, 0.82);
       color: #fff4df;
+    }
+    .gothic-toggle.mute[aria-pressed="true"] {
+      border-color: rgba(214, 71, 66, 0.78);
+      background: rgba(114, 24, 28, 0.9);
+      color: #ffe8e8;
     }
     .cue-grid {
       display: grid;
       grid-template-columns: repeat(4, 1fr);
       gap: 0.28rem;
     }
-    .cue-chip {
+    .cue-btn {
       min-block-size: 36px;
-      padding: 0.22rem 0.25rem;
-      border-radius: 0.45rem;
-      border: 1px solid var(--border);
-      background: rgba(24, 20, 31, 0.96);
+      padding: 0.2rem 0.25rem;
+      border: 1px solid var(--gold-line-soft);
+      background: rgba(18, 15, 24, 0.95);
       color: #e9decb;
-      font-size: 11px;
-      font-weight: 700;
-      font-family: inherit;
+      font-family: var(--font-serif);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
       cursor: pointer;
     }
-    .cue-chip:active {
-      border-color: rgba(246, 178, 92, 0.85);
-      background: rgba(144, 68, 20, 0.75);
+    .cue-btn:active {
+      border-color: var(--gold-bright);
+      background: rgba(128, 64, 18, 0.75);
       color: #fff6e6;
     }
-    .cue-chip.danger {
-      color: #f6b8b8;
-      border-color: rgba(223, 92, 92, 0.36);
+    .cue-btn.danger {
+      color: #f4b6b4;
+      border-color: rgba(214, 71, 66, 0.36);
     }
 
-    .gameover-stats {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: center;
-      gap: 0.35rem;
-      margin: 0.1rem 0 0.25rem;
-    }
-    .gameover-stat {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.26rem;
-      padding: 0.22rem 0.58rem;
-      border-radius: 999px;
-      border: 1px solid rgba(204, 168, 114, 0.28);
-      background: rgba(18, 15, 24, 0.88);
-      font-size: 11px;
-      font-weight: 600;
-      color: #e6dac6;
-      font-variant-numeric: tabular-nums;
-    }
-    .gameover-stat strong {
-      color: #f6c978;
-      font-weight: 700;
-    }
-    .gameover-stat.abyss strong {
-      color: #8fd2ff;
-    }
-
-    /* Quick Warrior Codex Dialog */
+    /* Warrior Codex Ledger (Sharp Hairline Entries, Zero Pill Cards) */
     #codexDialog {
-      width: min(94vw, 400px);
-      max-height: min(84dvh, 660px);
-      overflow: hidden;
-    }
-    #codexDialog[open] {
-      display: flex;
-      flex-direction: column;
-    }
-    .codex-body {
-      padding: 0.9rem 0.85rem;
-      display: flex;
-      flex-direction: column;
-      gap: 0.6rem;
-      max-height: min(84dvh, 660px);
-      min-height: 0;
-    }
-    .codex-head {
-      display: flex;
-      flex-direction: column;
-      gap: 0.48rem;
-      flex: 0 0 auto;
-    }
-    .codex-head-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.5rem;
+      width: min(94vw, 412px);
     }
     .codex-count {
+      font-family: var(--font-serif);
       font-size: 11px;
-      color: var(--text-muted);
-      font-weight: 600;
+      letter-spacing: 0.1em;
+      color: var(--ink-muted);
     }
     .codex-list {
       flex: 1 1 auto;
@@ -914,56 +1419,56 @@
       overscroll-behavior: contain;
       display: flex;
       flex-direction: column;
-      gap: 0.46rem;
-      padding-right: 0.14rem;
+      gap: 0;
+      padding-right: 0.15rem;
+      border-top: 1px solid var(--gold-line-soft);
+      border-bottom: 1px solid var(--gold-line-soft);
     }
     .codex-section-label {
+      font-family: var(--font-serif);
       font-size: 10.5px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.18em;
       text-transform: uppercase;
-      color: var(--ember);
-      padding: 0.2rem 0.1rem 0.05rem;
+      color: var(--gold-bright);
+      padding: 0.55rem 0.2rem 0.3rem;
+      border-bottom: 1px solid rgba(213, 171, 102, 0.28);
+      background: rgba(28, 18, 12, 0.35);
     }
     .codex-section-label.black {
       color: var(--abyss);
-      margin-top: 0.22rem;
+      border-bottom-color: rgba(102, 194, 255, 0.28);
+      background: rgba(12, 22, 34, 0.38);
     }
-    .codex-card {
-      border-radius: 0.62rem;
-      border: 1px solid rgba(204, 168, 114, 0.22);
-      background: rgba(20, 17, 27, 0.94);
-      padding: 0.56rem 0.62rem;
+    .codex-entry {
+      padding: 0.62rem 0.24rem;
+      border-bottom: 1px solid rgba(213, 171, 102, 0.14);
       display: flex;
       flex-direction: column;
       gap: 0.34rem;
     }
-    .codex-card.black {
-      border-color: rgba(92, 191, 255, 0.22);
-      background: rgba(15, 19, 30, 0.94);
-    }
-    .codex-card-top {
+    .codex-entry:last-child { border-bottom: 0; }
+    .codex-entry-top {
       display: flex;
       align-items: center;
-      gap: 0.5rem;
+      gap: 0.52rem;
     }
-    .codex-glyph {
+    .codex-emblem {
       width: 34px;
       height: 34px;
-      border-radius: 999px;
       flex: none;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       font-size: 20px;
       line-height: 1;
-      background: rgba(36, 24, 14, 0.95);
-      border: 1.5px solid rgba(245, 149, 54, 0.72);
+      background: rgba(28, 19, 12, 0.92);
+      border: 1px solid rgba(213, 171, 102, 0.62);
       color: #fff2d6;
+      clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 5px, 100% calc(100% - 5px), calc(100% - 5px) 100%, 5px 100%, 0 calc(100% - 5px), 0 5px);
     }
-    .codex-card.black .codex-glyph {
-      background: rgba(12, 22, 38, 0.95);
-      border-color: rgba(92, 191, 255, 0.72);
+    .codex-entry.black .codex-emblem {
+      background: rgba(11, 21, 34, 0.94);
+      border-color: rgba(102, 194, 255, 0.62);
       color: #dff2ff;
     }
     .codex-ident {
@@ -972,100 +1477,122 @@
     }
     .codex-name {
       margin: 0;
-      font-size: 13px;
-      font-weight: 700;
+      font-family: var(--font-serif);
+      font-size: 13.5px;
+      font-weight: 400;
+      letter-spacing: 0.04em;
       color: #f6ead6;
       line-height: 1.2;
     }
     .codex-role {
       margin: 0.08rem 0 0;
-      font-size: 11px;
-      color: var(--text-muted);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
       line-height: 1.2;
     }
-    .codex-voice-btn {
+    .codex-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.28rem;
       flex: none;
+    }
+    .codex-mini-btn {
       min-block-size: 32px;
-      padding: 0.18rem 0.52rem;
-      border-radius: 999px;
-      border: 1px solid rgba(204, 168, 114, 0.34);
-      background: rgba(31, 24, 38, 0.96);
-      color: #f2e4cc;
-      font-size: 11px;
-      font-weight: 700;
-      font-family: inherit;
+      padding: 0.18rem 0.46rem;
+      border: 1px solid var(--gold-line-soft);
+      background: rgba(18, 15, 24, 0.92);
+      color: #efe2c8;
+      font-family: var(--font-serif);
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
-      gap: 0.24rem;
+      gap: 0.22rem;
     }
-    .codex-voice-btn svg {
-      width: 12px;
-      height: 12px;
+    .codex-mini-btn svg {
+      width: 11px;
+      height: 11px;
       stroke: currentColor;
       fill: none;
       stroke-width: 2;
-      stroke-linecap: round;
-      stroke-linejoin: round;
     }
-    .codex-voice-btn:active,
-    .codex-voice-btn.playing {
-      border-color: rgba(246, 178, 92, 0.88);
-      background: rgba(144, 68, 20, 0.88);
+    .codex-mini-btn:active,
+    .codex-mini-btn.playing {
+      border-color: var(--gold-bright);
+      background: rgba(128, 64, 18, 0.85);
       color: #fff6e6;
     }
-    .codex-card.black .codex-voice-btn:active,
-    .codex-card.black .codex-voice-btn.playing {
-      border-color: rgba(92, 191, 255, 0.88);
-      background: rgba(24, 72, 128, 0.88);
+    .codex-entry.black .codex-mini-btn:active,
+    .codex-entry.black .codex-mini-btn.playing {
+      border-color: var(--abyss);
+      background: rgba(24, 72, 128, 0.85);
       color: #e6f6ff;
     }
     .codex-meta {
       display: flex;
       flex-wrap: wrap;
-      gap: 0.28rem 0.55rem;
+      gap: 0.24rem 0.65rem;
       font-size: 11px;
       color: #d6cbb8;
     }
-    .codex-meta span {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.22rem;
-    }
     .codex-meta b {
-      color: var(--text-muted);
+      color: var(--ink-muted);
       font-weight: 600;
     }
     .codex-lore {
       margin: 0;
+      font-family: var(--font-serif);
       font-size: 11.5px;
-      line-height: 1.4;
+      line-height: 1.42;
       color: #a89d8e;
       font-style: italic;
     }
 
+    /* Engraved Status Toast (Zero Pill) */
     .toast {
       position: fixed;
       left: 50%;
-      bottom: max(6.3rem, calc(env(safe-area-inset-bottom, 0px) + 6.0rem));
-      transform: translateX(-50%) translateY(10px);
-      padding: 0.36rem 0.72rem;
-      border-radius: 999px;
-      background: rgba(18, 15, 24, 0.95);
-      border: 1px solid rgba(245, 149, 54, 0.55);
-      color: #f9ebd2;
+      bottom: max(5.8rem, calc(var(--safe-bottom) + 5.4rem));
+      transform: translateX(-50%) translateY(8px);
+      padding: 0.36rem 1.15rem;
+      background: linear-gradient(
+        90deg,
+        rgba(8, 6, 12, 0.2) 0%,
+        rgba(12, 10, 17, 0.94) 16%,
+        rgba(12, 10, 17, 0.94) 84%,
+        rgba(8, 6, 12, 0.2) 100%
+      );
+      border-top: 1px solid var(--gold-line);
+      border-bottom: 1px solid var(--gold-line);
+      color: #f6e7c8;
+      font-family: var(--font-serif);
       font-size: 12px;
-      font-weight: 600;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
       opacity: 0;
       pointer-events: none;
       transition: opacity 180ms ease, transform 180ms ease;
-      z-index: 20;
+      z-index: 30;
       white-space: nowrap;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
     @media (prefers-reduced-motion: reduce) {
-      .toast, .souls-banner, .souls-banner-text, .gameover-overlay, .gameover-title, .mini-pill-btn {
+      dialog.souls-dialog,
+      dialog.souls-dialog::backdrop {
+        transition-duration: 90ms !important;
+      }
+      .toast,
+      .souls-banner,
+      .souls-banner-text,
+      .gameover-overlay,
+      .gameover-title,
+      .title-hub,
+      .ribbon-item {
         transition: none !important;
         animation: none !important;
       }
@@ -1073,285 +1600,387 @@
   </style>
 </head>
 <body>
-  <div class="shell">
-    <!-- Top Turn Bar + AI Difficulty Selector -->
-    <header class="hud-top">
-      <div class="turn-cluster">
-        <span class="turn-orb" id="turnOrb" aria-hidden="true"></span>
-        <div class="turn-meta">
-          <h1 class="turn-title" id="turnTitle">Your Turn · White</h1>
-          <p class="turn-sub" id="turnSub">Move 1 · Ashen Order</p>
+  <!-- Full-Bleed 100vw x 100dvh 3D WebGL Cathedral Stage -->
+  <main class="stage" id="stage" aria-label="3D Souls Chess Arena">
+    <canvas id="glCanvas"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
+    <div class="impact-flash" id="impactFlash" aria-hidden="true"></div>
+
+    <!-- Classic Vertical Dark Souls Serif Main Menu (Over Live Orbiting 3D Cathedral) -->
+    <section class="title-hub" id="titleHub" aria-label="Main Menu">
+      <header class="title-crest">
+        <p class="title-eyebrow">Ashen Order &amp; Abyssal Legion</p>
+        <h1 class="title-wordmark">Souls Chess</h1>
+        <div class="gold-rule" aria-hidden="true"></div>
+        <p class="title-sub">Cathedral Sanctuary · 3D</p>
+      </header>
+
+      <div class="title-lower">
+        <nav class="souls-menu" aria-label="Primary menu">
+          <button type="button" class="ribbon-item featured" id="btnHubContinue" hidden>
+            <span>◆ Continue</span>
+            <span class="ribbon-sub" id="hubContinueMeta">Move 1 · Med AI</span>
+          </button>
+          <button type="button" class="ribbon-item" id="btnHubNewMatch">New Match</button>
+          <button type="button" class="ribbon-item" id="btnHubShowcase">Duel Showcase</button>
+          <button type="button" class="ribbon-item" id="btnHubCodex">Warrior Codex</button>
+          <button type="button" class="ribbon-item" id="btnHubSettings">Settings</button>
+        </nav>
+        <p class="title-footnote">Tap any emblem to kindle cathedral audio</p>
+      </div>
+    </section>
+
+    <!-- Minimal Translucent Top Edge HUD Ribbon (In-Match) -->
+    <header class="edge-top" id="matchTopHud" hidden>
+      <div class="edge-top-row">
+        <div class="turn-cluster">
+          <span class="turn-sigil" id="turnOrb" aria-hidden="true"></span>
+          <div class="turn-meta">
+            <h2 class="turn-title" id="turnTitle">Your Turn · White</h2>
+            <p class="turn-sub" id="turnSub">Move 1 · Med AI</p>
+          </div>
         </div>
+        <button type="button" class="edge-icon-btn" id="btnPauseMenu" aria-label="Open pause menu" title="Menu">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <line x1="4" y1="6" x2="20" y2="6" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="18" x2="20" y2="18" />
+          </svg>
+        </button>
       </div>
 
-      <div class="ai-seg" role="group" aria-label="AI difficulty">
-        <button type="button" class="ai-btn" data-ai="easy" aria-pressed="false">Easy</button>
-        <button type="button" class="ai-btn" data-ai="medium" aria-pressed="true">Med</button>
-        <button type="button" class="ai-btn" data-ai="hard" aria-pressed="false">Hard</button>
+      <div class="grave-ribbon" aria-label="Captured pieces">
+        <div class="grave-side">
+          <span class="grave-tag">Ashen</span>
+          <span class="grave-pieces" id="capByWhite">—</span>
+          <span class="mat-delta" id="matWhite" hidden></span>
+        </div>
+        <div class="grave-side">
+          <span class="grave-tag b">Abyss</span>
+          <span class="grave-pieces" id="capByBlack">—</span>
+          <span class="mat-delta b" id="matBlack" hidden></span>
+        </div>
       </div>
     </header>
 
-    <!-- Captured Pieces & Material Advantage -->
-    <section class="grave-strip" aria-label="Captured pieces">
-      <div class="grave-side">
-        <span class="grave-tag">White</span>
-        <span class="grave-pieces" id="capByWhite">—</span>
-        <span class="mat-badge" id="matWhite" hidden></span>
-      </div>
-      <div class="grave-side">
-        <span class="grave-tag b">Black</span>
-        <span class="grave-pieces" id="capByBlack">—</span>
-        <span class="mat-badge b" id="matBlack" hidden></span>
-      </div>
-    </section>
-
-    <!-- 3D WebGL Chessboard Viewport -->
-    <main class="stage" id="stage" aria-label="3D Souls Chess Arena">
-      <canvas id="glCanvas"></canvas>
-      <div class="vignette"></div>
-      <div class="impact-flash" id="impactFlash" aria-hidden="true"></div>
-
-      <div class="stage-overlay-top" id="stageTopHud">
-        <span class="pill">
-          <span class="pill-dot" id="pieceDot"></span>
+    <!-- Minimal Translucent Bottom Edge HUD Ribbon (In-Match) -->
+    <footer class="edge-bottom" id="matchBottomHud" hidden>
+      <div class="status-whisper" aria-live="polite">
+        <span class="status-whisper-left">
+          <span class="whisper-diamond" id="pieceDot" aria-hidden="true"></span>
           <span id="selectedLabel">Tap White · Black to inspect</span>
         </span>
-        <div class="cam-pills" role="group" aria-label="Tactical overlays">
-          <button type="button" class="mini-pill-btn danger-toggle" id="btnDangerZone" aria-pressed="false" title="Highlight squares attacked by Black">
-            <span class="danger-dot" aria-hidden="true"></span>
-            <span id="dangerLabel">Danger</span>
+        <span class="status-whisper-right" id="lastMovePill">Opening</span>
+      </div>
+
+      <div class="hud-rail" role="toolbar" aria-label="Tactical controls">
+        <button type="button" class="rail-btn danger-toggle" id="btnDangerZone" aria-pressed="false" title="Highlight squares attacked by Black">
+          <span class="danger-pip" aria-hidden="true"></span>
+          <span id="dangerLabel">Danger</span>
+        </button>
+        <button type="button" class="rail-btn" id="btnUndo" disabled>Undo</button>
+        <button type="button" class="rail-btn" id="btnCamCycle" title="Cycle camera angle">
+          <span id="camCycleTxt">View · Board</span>
+        </button>
+        <button type="button" class="rail-btn" id="btnActionCam" aria-pressed="true" title="Cycle Action-Cam mode">
+          <span id="actionCamTxt">Cam · All</span>
+        </button>
+      </div>
+    </footer>
+
+    <!-- Interactive Duel Showcase HUD (Non-destructive Sandbox) -->
+    <header class="edge-top" id="showcaseTopHud" hidden>
+      <div class="edge-top-row">
+        <div class="turn-cluster">
+          <span class="turn-sigil" aria-hidden="true"></span>
+          <div class="turn-meta">
+            <h2 class="turn-title">Duel Showcase</h2>
+            <p class="turn-sub">Center Sanctuary · Match Preserved</p>
+          </div>
+        </div>
+        <button type="button" class="edge-icon-btn" id="btnShowcaseExit">Exit</button>
+      </div>
+    </header>
+
+    <section class="edge-bottom showcase-bottom" id="showcaseBottomHud" aria-label="Duel Showcase controls" hidden>
+      <div class="showcase-nameplate">
+        <h3 class="showcase-champ-name" id="showcaseChampName">♕ Lualhati, Solar Queen</h3>
+        <p class="showcase-champ-meta" id="showcaseChampMeta">Solar Longsword · Whirlwind Cyclone</p>
+      </div>
+
+      <div class="showcase-controls">
+        <div class="gothic-tabs" role="group" aria-label="Showcase faction">
+          <button type="button" class="gothic-tab" data-showcase-side="white" aria-pressed="true">Ashen Order</button>
+          <button type="button" class="gothic-tab" data-showcase-side="black" aria-pressed="false">Abyssal Legion</button>
+        </div>
+
+        <div class="showcase-roster" role="group" aria-label="Select champion class">
+          <button type="button" class="showcase-unit-btn" data-showcase-piece="k" aria-pressed="false">
+            <span class="sc-glyph" aria-hidden="true">♔</span>
+            <span class="sc-lbl">King</span>
           </button>
-          <button type="button" class="mini-pill-btn" id="btnCodex" title="Open Warrior Codex">Codex</button>
+          <button type="button" class="showcase-unit-btn" data-showcase-piece="q" aria-pressed="true">
+            <span class="sc-glyph" aria-hidden="true">♕</span>
+            <span class="sc-lbl">Queen</span>
+          </button>
+          <button type="button" class="showcase-unit-btn" data-showcase-piece="r" aria-pressed="false">
+            <span class="sc-glyph" aria-hidden="true">♖</span>
+            <span class="sc-lbl">Rook</span>
+          </button>
+          <button type="button" class="showcase-unit-btn" data-showcase-piece="b" aria-pressed="false">
+            <span class="sc-glyph" aria-hidden="true">♗</span>
+            <span class="sc-lbl">Bishop</span>
+          </button>
+          <button type="button" class="showcase-unit-btn" data-showcase-piece="n" aria-pressed="false">
+            <span class="sc-glyph" aria-hidden="true">♘</span>
+            <span class="sc-lbl">Knight</span>
+          </button>
+          <button type="button" class="showcase-unit-btn" data-showcase-piece="p" aria-pressed="false">
+            <span class="sc-glyph" aria-hidden="true">♙</span>
+            <span class="sc-lbl">Pawn</span>
+          </button>
+        </div>
+
+        <div class="showcase-action-row">
+          <button type="button" class="gothic-btn primary grow" id="btnShowcaseStrike">◆ Unleash Strike</button>
+          <button type="button" class="gothic-btn" id="btnShowcaseVoice">Voice</button>
         </div>
       </div>
-
-      <div class="stage-overlay-bottom" id="stageBottomHud">
-        <span class="pill" id="lastMovePill">Opening Position</span>
-        <div class="cam-pills" role="group" aria-label="Camera preset">
-          <button type="button" class="mini-pill-btn" data-cam="board" aria-pressed="true">Board</button>
-          <button type="button" class="mini-pill-btn" data-cam="hero" aria-pressed="false">Angle</button>
-          <button type="button" class="mini-pill-btn" data-cam="top" aria-pressed="false">Top</button>
-        </div>
-      </div>
-
-      <!-- Action-Cam Duel Overlay (unobstructed 3D center) -->
-      <div class="duel-hud" id="duelHud" aria-live="polite">
-        <div class="duel-top">
-          <span class="duel-kicker" id="duelKicker">Action-Cam Capture</span>
-          <button type="button" class="duel-skip" id="btnSkipDuel">Skip</button>
-        </div>
-        <div class="duel-bottom">
-          <span class="pill" id="duelCaption">Lualhati cleaves Zoltan</span>
-        </div>
-      </div>
-
-      <!-- Souls Transient Cinematic Banner (CHECK / CHAMPION ASCENDED) -->
-      <div class="souls-banner" id="soulsBanner" aria-live="polite" aria-hidden="true">
-        <p class="souls-banner-text" id="soulsBannerText">CHECK</p>
-        <p class="souls-banner-sub" id="soulsBannerSub"></p>
-      </div>
-
-      <!-- Game Over Banner -->
-      <div class="gameover-overlay" id="gameoverOverlay" aria-live="polite">
-        <div class="gameover-card">
-          <h2 class="gameover-title" id="gameoverTitle">Victory Achieved</h2>
-          <p class="gameover-sub" id="gameoverSub">Checkmate — Ashen Order triumphs.</p>
-          <div class="gameover-stats" id="gameoverStats">
-            <span class="gameover-stat" id="gameoverMoves">Moves: <strong>1</strong></span>
-            <span class="gameover-stat" id="gameoverMaterial">Material: <strong>Even</strong></span>
-            <span class="gameover-stat" id="gameoverDiff">AI: <strong>Med</strong></span>
-          </div>
-          <div class="dlg-actions" style="justify-content:center;">
-            <button type="button" class="btn" id="btnInspectBoard">Inspect Board</button>
-            <button type="button" class="btn" id="btnRematch" aria-pressed="true">Rematch</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Asset Loading Progress Overlay -->
-      <div id="loader">
-        <p class="loader-title">Souls Chess 3D</p>
-        <p class="loader-sub" id="loaderText">Preparing 3D arena…</p>
-        <div class="loader-bar-track">
-          <div class="loader-bar-fill" id="loaderFill"></div>
-        </div>
-      </div>
-
-      <div id="errBox"><pre id="errTxt" style="margin:0;white-space:pre-wrap;"></pre></div>
-    </main>
-
-    <!-- Primary Controls Deck -->
-    <section class="deck" aria-label="Game controls">
-      <button type="button" class="btn" id="btnActionCam" aria-pressed="true">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
-        <span id="actionCamTxt">Action-Cam</span>
-      </button>
-
-      <button type="button" class="btn" id="btnUndo" disabled>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
-        <span>Undo</span>
-      </button>
-
-      <button type="button" class="btn" id="btnNewGame">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
-        <span>New</span>
-      </button>
-
-      <button type="button" class="btn btn-icon" id="btnSound" aria-pressed="true" aria-label="Audio and settings" title="Audio & settings">
-        <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true">
-          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
-          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
-          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
-        </svg>
-        <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true">
-          <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
-          <line x1="23" y1="9" x2="17" y2="15"/>
-          <line x1="17" y1="9" x2="23" y2="15"/>
-        </svg>
-      </button>
     </section>
-  </div>
+
+    <!-- Action-Cam Duel Overlay (unobstructed 3D center) -->
+    <div class="duel-hud" id="duelHud" aria-live="polite">
+      <div class="duel-top">
+        <span class="duel-kicker" id="duelKicker">Action-Cam Capture</span>
+        <button type="button" class="duel-skip" id="btnSkipDuel">Skip</button>
+      </div>
+      <div class="duel-bottom">
+        <span class="duel-caption" id="duelCaption">Lualhati cleaves Zoltan</span>
+      </div>
+    </div>
+
+    <!-- Souls Transient Cinematic Banner (CHECK / CHAMPION ASCENDED) -->
+    <div class="souls-banner" id="soulsBanner" aria-live="polite" aria-hidden="true">
+      <p class="souls-banner-text" id="soulsBannerText">CHECK</p>
+      <p class="souls-banner-sub" id="soulsBannerSub"></p>
+    </div>
+
+    <!-- Game Over Banner -->
+    <div class="gameover-overlay" id="gameoverOverlay" aria-live="polite">
+      <div class="gameover-ribbon">
+        <h2 class="gameover-title" id="gameoverTitle">Victory Achieved</h2>
+        <p class="gameover-sub" id="gameoverSub">Checkmate — Ashen Order triumphs.</p>
+        <div class="gameover-stats" id="gameoverStats">
+          <span class="gameover-stat" id="gameoverMoves">Moves: <strong>1</strong></span>
+          <span class="gameover-stat" id="gameoverMaterial">Material: <strong>Even</strong></span>
+          <span class="gameover-stat" id="gameoverDiff">AI: <strong>Med</strong></span>
+        </div>
+        <div class="dlg-actions center">
+          <button type="button" class="gothic-btn" id="btnInspectBoard">Inspect Board</button>
+          <button type="button" class="gothic-btn primary" id="btnRematch">Rematch</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Asset Loading Progress Overlay -->
+    <div id="loader">
+      <p class="loader-title">Souls Chess</p>
+      <div class="gold-rule" style="width:min(220px,68%);" aria-hidden="true"></div>
+      <p class="loader-sub" id="loaderText">Preparing 3D cathedral…</p>
+      <div class="loader-bar-track">
+        <div class="loader-bar-fill" id="loaderFill"></div>
+      </div>
+    </div>
+
+    <div id="errBox"><pre id="errTxt" style="margin:0;white-space:pre-wrap;"></pre></div>
+  </main>
+
+  <!-- Native Modal Dialog: Pause Menu (Sharp Chamfered Gothic Frame) -->
+  <dialog id="pauseDialog" class="souls-dialog" closedby="any" aria-labelledby="pauseTitle">
+    <div class="souls-frame">
+      <div class="souls-frame-inner">
+        <div class="dlg-header">
+          <h1 class="dlg-title" id="pauseTitle">Sanctuary Menu</h1>
+          <div class="gold-rule" aria-hidden="true"></div>
+        </div>
+        <nav class="pause-list" aria-label="Pause options">
+          <button type="button" class="ribbon-item featured" id="btnPauseResume" autofocus>◆ Resume Match</button>
+          <button type="button" class="ribbon-item" id="btnPauseNewMatch">New Match</button>
+          <button type="button" class="ribbon-item" id="btnPauseShowcase">Duel Showcase</button>
+          <button type="button" class="ribbon-item" id="btnPauseCodex">Warrior Codex</button>
+          <button type="button" class="ribbon-item" id="btnPauseSettings">Settings</button>
+          <button type="button" class="ribbon-item" id="btnPauseTitle">Return to Title</button>
+        </nav>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: New Match & AI Difficulty -->
+  <dialog id="newMatchDialog" class="souls-dialog" closedby="any" aria-labelledby="newMatchTitle">
+    <div class="souls-frame">
+      <div class="souls-frame-inner">
+        <div class="dlg-header">
+          <h1 class="dlg-title" id="newMatchTitle">New Match</h1>
+          <div class="gold-rule" aria-hidden="true"></div>
+          <p class="dlg-desc">Choose the Abyssal AI strength for your new duel.</p>
+        </div>
+
+        <div class="gothic-tabs cols-3" role="group" aria-label="AI difficulty">
+          <button type="button" class="gothic-tab" data-new-ai="easy" aria-pressed="false">Easy</button>
+          <button type="button" class="gothic-tab" data-new-ai="medium" aria-pressed="true">Med</button>
+          <button type="button" class="gothic-tab" data-new-ai="hard" aria-pressed="false">Hard</button>
+        </div>
+
+        <p class="dlg-desc" id="newMatchDiffDesc" style="text-align:center;">
+          Balanced tactical Abyssal AI with sharp counter-captures.
+        </p>
+
+        <p class="dlg-warn" id="newMatchWarn" hidden>
+          Starting a new match will replace your current saved board position.
+        </p>
+
+        <div class="dlg-actions">
+          <button type="button" id="btnCancelNewMatch" class="gothic-btn" autofocus>Cancel</button>
+          <button type="button" id="btnConfirmNewMatch" class="gothic-btn primary">Begin Match</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
 
   <!-- Native Modal Dialog: Pawn Promotion Picker (ghost-click safe, no autofocus, with Cancel) -->
-  <dialog id="promoDialog" closedby="any" aria-labelledby="promoTitle">
-    <div class="dlg-body">
-      <div>
-        <h1 class="dlg-title" id="promoTitle">Ascend Fallen Pawn</h1>
-        <p class="dlg-desc">Choose the Ashen Order champion taking the 8th rank.</p>
-      </div>
-      <div class="promo-grid">
-        <button type="button" data-promo="q" class="promo-card">
-          <span class="promo-glyph" aria-hidden="true">♕</span>
-          <span class="promo-piece">Queen</span>
-          <span class="promo-hero">Lualhati · Solar</span>
-        </button>
-        <button type="button" data-promo="r" class="promo-card">
-          <span class="promo-glyph" aria-hidden="true">♖</span>
-          <span class="promo-piece">Rook</span>
-          <span class="promo-hero">Citrinus · Golem</span>
-        </button>
-        <button type="button" data-promo="b" class="promo-card">
-          <span class="promo-glyph" aria-hidden="true">♗</span>
-          <span class="promo-piece">Bishop</span>
-          <span class="promo-hero">Venn · Prelate</span>
-        </button>
-        <button type="button" data-promo="n" class="promo-card">
-          <span class="promo-glyph" aria-hidden="true">♘</span>
-          <span class="promo-piece">Knight</span>
-          <span class="promo-hero">Cernun · Stag</span>
-        </button>
-      </div>
-      <button type="button" id="btnCancelPromo" class="btn">Cancel Move</button>
-    </div>
-  </dialog>
-
-  <!-- Native Modal Dialog: New Game Confirmation -->
-  <dialog id="newGameDialog" closedby="any" aria-labelledby="newGameTitle">
-    <div class="dlg-body">
-      <div>
-        <h1 class="dlg-title" id="newGameTitle">Start a New Match?</h1>
-        <p class="dlg-desc">Your current board position will reset to Move 1 against the selected AI difficulty.</p>
-      </div>
-      <div class="dlg-actions">
-        <button type="button" id="btnCancelNewGame" class="btn" autofocus>Cancel</button>
-        <button type="button" id="btnConfirmNewGame" class="btn danger">Start New</button>
+  <dialog id="promoDialog" class="souls-dialog" closedby="any" aria-labelledby="promoTitle">
+    <div class="souls-frame">
+      <div class="souls-frame-inner">
+        <div class="dlg-header">
+          <h1 class="dlg-title" id="promoTitle">Ascend Fallen Pawn</h1>
+          <div class="gold-rule" aria-hidden="true"></div>
+          <p class="dlg-desc">Choose the Ashen Order champion taking the 8th rank.</p>
+        </div>
+        <div class="promo-grid">
+          <button type="button" data-promo="q" class="promo-tile">
+            <span class="promo-glyph" aria-hidden="true">♕</span>
+            <span class="promo-piece">Queen</span>
+            <span class="promo-hero">Lualhati · Solar</span>
+          </button>
+          <button type="button" data-promo="r" class="promo-tile">
+            <span class="promo-glyph" aria-hidden="true">♖</span>
+            <span class="promo-piece">Rook</span>
+            <span class="promo-hero">Citrinus · Golem</span>
+          </button>
+          <button type="button" data-promo="b" class="promo-tile">
+            <span class="promo-glyph" aria-hidden="true">♗</span>
+            <span class="promo-piece">Bishop</span>
+            <span class="promo-hero">Venn · Prelate</span>
+          </button>
+          <button type="button" data-promo="n" class="promo-tile">
+            <span class="promo-glyph" aria-hidden="true">♘</span>
+            <span class="promo-piece">Knight</span>
+            <span class="promo-hero">Cernun · Stag</span>
+          </button>
+        </div>
+        <button type="button" id="btnCancelPromo" class="gothic-btn">Cancel Move</button>
       </div>
     </div>
   </dialog>
 
-  <!-- Native Modal Dialog: Audio & Quick Settings -->
-  <dialog id="settingsDialog" closedby="any" aria-labelledby="settingsTitle">
-    <div class="dlg-body">
-      <div class="settings-head">
-        <h1 class="dlg-title" id="settingsTitle">Audio &amp; Settings</h1>
-        <button type="button" class="mute-pill" id="btnMuteAll" aria-pressed="false">Mute All</button>
-      </div>
+  <!-- Native Modal Dialog: Audio & Settings -->
+  <dialog id="settingsDialog" class="souls-dialog" closedby="any" aria-labelledby="settingsTitle">
+    <div class="souls-frame">
+      <div class="souls-frame-inner">
+        <div class="dlg-header-row">
+          <h1 class="dlg-title" id="settingsTitle">Settings</h1>
+          <button type="button" class="gothic-toggle mute" id="btnMuteAll" aria-pressed="false">Mute All</button>
+        </div>
+        <div class="gold-rule" aria-hidden="true"></div>
 
-      <div class="setting-list">
-        <label class="setting-row" for="rangeMusic">
-          <span class="setting-label-line">
-            <span>Music (Cathedral BGM)</span>
-            <span class="setting-val" id="valMusic">78%</span>
-          </span>
-          <input type="range" id="rangeMusic" class="souls-range" min="0" max="100" step="5" value="78">
-        </label>
+        <div class="setting-list">
+          <label class="setting-row" for="rangeMusic">
+            <span class="setting-label-line">
+              <span>Music (Cathedral BGM)</span>
+              <span class="setting-val" id="valMusic">78%</span>
+            </span>
+            <input type="range" id="rangeMusic" class="souls-range" min="0" max="100" step="5" value="78">
+          </label>
 
-        <label class="setting-row" for="rangeSfx">
-          <span class="setting-label-line">
-            <span>SFX &amp; Warrior Voices</span>
-            <span class="setting-val" id="valSfx">90%</span>
-          </span>
-          <input type="range" id="rangeSfx" class="souls-range" min="0" max="100" step="5" value="90">
-        </label>
+          <label class="setting-row" for="rangeSfx">
+            <span class="setting-label-line">
+              <span>SFX &amp; Warrior Voices</span>
+              <span class="setting-val" id="valSfx">90%</span>
+            </span>
+            <input type="range" id="rangeSfx" class="souls-range" min="0" max="100" step="5" value="90">
+          </label>
 
-        <label class="setting-row" for="rangeAmbience">
-          <span class="setting-label-line">
-            <span>Cathedral Wind</span>
-            <span class="setting-val" id="valAmbience">0%</span>
-          </span>
-          <input type="range" id="rangeAmbience" class="souls-range" min="0" max="100" step="5" value="0">
-        </label>
+          <label class="setting-row" for="rangeAmbience">
+            <span class="setting-label-line">
+              <span>Cathedral Wind</span>
+              <span class="setting-val" id="valAmbience">0%</span>
+            </span>
+            <input type="range" id="rangeAmbience" class="souls-range" min="0" max="100" step="5" value="0">
+          </label>
 
-        <div class="setting-row-inline">
-          <div>
-            <div class="setting-label-line"><span>Phone Haptics</span></div>
-            <div class="setting-hint">Vibrate on captures &amp; checks</div>
+          <div class="setting-row-inline">
+            <div>
+              <div class="setting-label-line"><span>Phone Haptics</span></div>
+              <div class="setting-hint">Vibrate on captures &amp; checks</div>
+            </div>
+            <button type="button" class="gothic-toggle" id="btnHaptics" aria-pressed="true">ON</button>
           </div>
-          <button type="button" class="toggle-chip" id="btnHaptics" aria-pressed="true">ON</button>
+
+          <div class="setting-row">
+            <div class="setting-label-line">
+              <span>Action-Cam Duels</span>
+              <span class="setting-hint" id="camModeHint">Every capture</span>
+            </div>
+            <div class="gothic-tabs cols-3" role="group" aria-label="Action-Cam frequency">
+              <button type="button" class="gothic-tab" data-cam-mode="all" aria-pressed="true">All</button>
+              <button type="button" class="gothic-tab" data-cam-mode="major" aria-pressed="false">Major</button>
+              <button type="button" class="gothic-tab" data-cam-mode="off" aria-pressed="false">Fast</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-label-line">
+              <span>Audition Stingers</span>
+              <span class="setting-hint">Dark Souls cues</span>
+            </div>
+            <div class="cue-grid" role="group" aria-label="Audition gothic stingers">
+              <button type="button" class="cue-btn" data-audition-cue="check">Check</button>
+              <button type="button" class="cue-btn" data-audition-cue="promote">Promote</button>
+              <button type="button" class="cue-btn" data-audition-cue="victory">Win</button>
+              <button type="button" class="cue-btn danger" data-audition-cue="defeat">Defeat</button>
+            </div>
+          </div>
         </div>
 
-        <div class="setting-row">
-          <div class="setting-label-line">
-            <span>Action-Cam Duels</span>
-            <span class="setting-hint" id="camModeHint">Every capture</span>
-          </div>
-          <div class="seg-group" role="group" aria-label="Action-Cam frequency">
-            <button type="button" class="seg-btn" data-cam-mode="all" aria-pressed="true">All</button>
-            <button type="button" class="seg-btn" data-cam-mode="major" aria-pressed="false">Major</button>
-            <button type="button" class="seg-btn" data-cam-mode="off" aria-pressed="false">Off</button>
-          </div>
+        <div class="dlg-actions">
+          <button type="button" class="gothic-btn" id="btnTestAudio">Test Clash</button>
+          <button type="button" class="gothic-btn primary" id="btnCloseSettings" autofocus>Done</button>
         </div>
-
-        <div class="setting-row">
-          <div class="setting-label-line">
-            <span>Audition Stingers</span>
-            <span class="setting-hint">Dark Souls cues</span>
-          </div>
-          <div class="cue-grid" role="group" aria-label="Audition gothic stingers">
-            <button type="button" class="cue-chip" data-audition-cue="check">Check</button>
-            <button type="button" class="cue-chip" data-audition-cue="promote">Promote</button>
-            <button type="button" class="cue-chip" data-audition-cue="victory">Win</button>
-            <button type="button" class="cue-chip danger" data-audition-cue="defeat">Defeat</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="dlg-actions">
-        <button type="button" class="btn" id="btnTestAudio">Test Clash</button>
-        <button type="button" class="btn" id="btnCloseSettings" aria-pressed="true">Done</button>
       </div>
     </div>
   </dialog>
 
-  <!-- Native Modal Dialog: Quick Warrior Codex (12 White & Black Champions + 1-tap Voice Audition) -->
-  <dialog id="codexDialog" closedby="any" aria-labelledby="codexTitle">
-    <div class="codex-body">
-      <div class="codex-head">
-        <div class="codex-head-top">
+  <!-- Native Modal Dialog: Warrior Codex (12 Champions + Voice & Showcase Preview) -->
+  <dialog id="codexDialog" class="souls-dialog" closedby="any" aria-labelledby="codexTitle">
+    <div class="souls-frame">
+      <div class="souls-frame-inner">
+        <div class="dlg-header-row">
           <h1 class="dlg-title" id="codexTitle">Warrior Codex</h1>
           <span class="codex-count" id="codexCount">12 Champions</span>
         </div>
-        <div class="seg-group" role="group" aria-label="Filter faction">
-          <button type="button" class="seg-btn" data-codex-filter="all" aria-pressed="true">All (12)</button>
-          <button type="button" class="seg-btn" data-codex-filter="white" aria-pressed="false">Ashen (6)</button>
-          <button type="button" class="seg-btn" data-codex-filter="black" aria-pressed="false">Abyssal (6)</button>
+        <div class="gold-rule" aria-hidden="true"></div>
+
+        <div class="gothic-tabs cols-3" role="group" aria-label="Filter faction">
+          <button type="button" class="gothic-tab" data-codex-filter="all" aria-pressed="true">All (12)</button>
+          <button type="button" class="gothic-tab" data-codex-filter="white" aria-pressed="false">Ashen (6)</button>
+          <button type="button" class="gothic-tab" data-codex-filter="black" aria-pressed="false">Abyssal (6)</button>
         </div>
-      </div>
 
-      <div class="codex-list" id="codexList" role="region" aria-label="Champions list"></div>
+        <div class="codex-list" id="codexList" role="region" aria-label="Champions list"></div>
 
-      <div class="dlg-actions">
-        <button type="button" class="btn" id="btnCloseCodex" aria-pressed="true">Close</button>
+        <div class="dlg-actions">
+          <button type="button" class="gothic-btn primary" id="btnCloseCodex" autofocus>Close</button>
+        </div>
       </div>
     </div>
   </dialog>

@@ -15,6 +15,7 @@ export interface BoardHighlightState {
   enemySelected: Square | null;
   enemyReach: Square[];
   enemyThreat: Square[];
+  dangerSquares: Square[];
 }
 
 export interface BoardStage {
@@ -186,6 +187,30 @@ function createLabelStripTexture(labels: string[]): THREE.CanvasTexture {
   for (let i = 0; i < labels.length; i++) {
     ctx.fillText(labels[i], step * (i + 0.5), 34);
   }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createDangerTileTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, 128, 128);
+
+  // Subtle translucent crimson wash with a crisp danger border that reads on both light and dark stone
+  const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 64);
+  g.addColorStop(0, "rgba(218, 42, 54, 0.26)");
+  g.addColorStop(0.76, "rgba(186, 26, 40, 0.44)");
+  g.addColorStop(1, "rgba(235, 58, 68, 0.72)");
+  ctx.fillStyle = g;
+  ctx.fillRect(4, 4, 120, 120);
+
+  ctx.strokeStyle = "rgba(255, 92, 102, 0.78)";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(6, 6, 116, 116);
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -394,6 +419,23 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     enemyThreatRings.push(m);
   }
 
+  // One-tap Enemy Danger Zone (all squares currently attacked by Black, rendered in a single pooled draw call)
+  const dangerTileGeo = new THREE.PlaneGeometry(TILE_SIZE - 0.08, TILE_SIZE - 0.08);
+  dangerTileGeo.rotateX(-Math.PI / 2);
+  const dangerTileTex = createDangerTileTexture();
+  const dangerTileMat = new THREE.MeshBasicMaterial({
+    map: dangerTileTex,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  const dangerMesh = new THREE.InstancedMesh(dangerTileGeo, dangerTileMat, 64);
+  dangerMesh.count = 0;
+  dangerMesh.visible = false;
+  dangerMesh.frustumCulled = false;
+  highlightGroup.add(dangerMesh);
+  const dangerMatrix = new THREE.Matrix4();
+
   // === Shared Distinct Plinth Geometries, Contact Shadows & Stamped Chess Emblems ===
   const contactShadowTex = createContactShadowTexture();
   const contactShadowMat = new THREE.MeshBasicMaterial({
@@ -560,12 +602,27 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     for (let i = 0; i < enemyThreatRings.length; i++) {
       placeOnSquare(enemyThreatRings[i], state.enemyThreat[i] ?? null, 0.020);
     }
+
+    const dangerCount = Math.min(64, state.dangerSquares.length);
+    dangerMesh.count = dangerCount;
+    dangerMesh.visible = dangerCount > 0;
+    for (let i = 0; i < dangerCount; i++) {
+      squareToWorld(state.dangerSquares[i], posTmp);
+      dangerMatrix.makeTranslation(posTmp.x, 0.009, posTmp.z);
+      dangerMesh.setMatrixAt(i, dangerMatrix);
+    }
+    if (dangerCount > 0) {
+      dangerMesh.instanceMatrix.needsUpdate = true;
+    }
   };
 
   const updateEffects = (elapsedSec: number) => {
     const pulse = 0.74 + 0.26 * Math.sin(elapsedSec * 5.2);
     selectedMat.opacity = 0.76 + 0.24 * pulse;
     enemySelectedMat.opacity = 0.76 + 0.24 * pulse;
+    if (dangerMesh.visible) {
+      dangerTileMat.opacity = 0.64 + 0.14 * Math.sin(elapsedSec * 3.1);
+    }
     if (checkMesh.visible) {
       checkMat.opacity = 0.55 + 0.45 * Math.abs(Math.sin(elapsedSec * 6.5));
       const s = 0.96 + 0.08 * Math.sin(elapsedSec * 6.5);
@@ -593,6 +650,9 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     createPieceBase,
     getBaseTopY,
     dispose() {
+      dangerTileGeo.dispose();
+      dangerTileTex.dispose();
+      dangerTileMat.dispose();
       envTex.dispose();
       renderer.dispose();
     },

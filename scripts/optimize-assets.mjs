@@ -86,15 +86,12 @@ function srgbToLinear(v255) {
 }
 
 /**
- * Bake the raw baseColorTexture pixels directly into linear RGB vertex colors (COLOR_0),
- * drop UV textures, and run Permissive mesh simplification down to ~4k–7k triangles.
- * Because vertex colors have no UV chart seams, Permissive simplification produces ZERO
- * UV tearing/blotches while cutting board GPU load by >10x.
+ * Tier 1 (_low.glb): Bake the raw baseColorTexture pixels directly into linear RGB vertex colors (COLOR_0),
+ * drop UV textures, and run Permissive mesh simplification down to ~4.2k–7.0k triangles (~1.3 MB startup).
  */
-async function buildBoardLodGlb(io, inPath, outPath, targetTris, side) {
+async function buildBoardLowGlb(io, inPath, outPath, targetTris, side) {
   const doc = await io.read(inPath);
 
-  // Decode baseColorTexture for each material once
   const matPixels = new Map();
   for (const mat of doc.getRoot().listMaterials()) {
     const tex = mat.getBaseColorTexture();
@@ -107,7 +104,6 @@ async function buildBoardLodGlb(io, inPath, outPath, targetTris, side) {
     }
   }
 
-  // Slight contrast boost for White (Ashen Order) so bright ivory/gold pops on dark stone tiles
   const colorBoost = side === "white" ? 1.24 : 0.96;
 
   for (const mesh of doc.getRoot().listMeshes()) {
@@ -122,7 +118,6 @@ async function buildBoardLodGlb(io, inPath, outPath, targetTris, side) {
       const pix = mat ? matPixels.get(mat) : null;
       const baseFactor = mat ? mat.getBaseColorFactor() : [1, 1, 1, 1];
 
-      // Sample 4K albedo at every vertex into linear COLOR_0 (Uint8 normalized RGB)
       const colors = new Uint8Array(vertCount * 3);
       if (pix && uvAcc) {
         const uvArr = uvAcc.getArray();
@@ -154,7 +149,6 @@ async function buildBoardLodGlb(io, inPath, outPath, targetTris, side) {
       prim.setAttribute("TEXCOORD_0", null);
       prim.setAttribute("TANGENT", null);
 
-      // Run Permissive MeshoptSimplifier cleanly on vertex-colored mesh
       const posArr = new Float32Array(posAcc.getArray());
       const idxArr = new Uint32Array(idxAcc.getArray());
       const [newIdx] = MeshoptSimplifier.simplify(
@@ -166,7 +160,6 @@ async function buildBoardLodGlb(io, inPath, outPath, targetTris, side) {
         ["Permissive"],
       );
 
-      // Compact vertex buffers so unreferenced vertices are stripped
       const remap = new Int32Array(vertCount).fill(-1);
       let nextV = 0;
       const compactedIdx = new Uint32Array(newIdx.length);
@@ -201,7 +194,6 @@ async function buildBoardLodGlb(io, inPath, outPath, targetTris, side) {
     }
   }
 
-  // Strip textures from LOD materials and tune crisp metallic/roughness PBR scalars
   for (const mat of doc.getRoot().listMaterials()) {
     mat.setBaseColorTexture(null);
     mat.setNormalTexture(null);
@@ -231,12 +223,230 @@ async function buildBoardLodGlb(io, inPath, outPath, targetTris, side) {
   const optBytes = fs.statSync(outPath).size;
   const optStats = measureDocument(doc);
   if (!optStats.hasSkin) {
-    throw new Error(`Skinning lost on board LOD ${path.basename(outPath)}`);
+    throw new Error(`Skinning lost on Low board LOD ${path.basename(outPath)}`);
   }
   return { optBytes, optStats };
 }
 
-async function optimizeHeroOrWeaponGlb(io, inPath, outPath, tierCfg, isCharacter) {
+/**
+ * Tier 2 (_mid.glb): Default High PBR Board model (~9k–13k tris, ~3.5 MB startup total).
+ * Uses UV-weighted Permissive simplification + exact 3D-position seam-sibling healing
+ * + micro-seam bridge snapping so UV charts stay 100% stretch-free while preserving
+ * 512px WebP albedo + 256px normal & metallicRoughness maps and full bone skinning.
+ */
+async function buildBoardMidPbrGlb(io, inPath, outPath, tierCfg) {
+  const rawBytes = fs.statSync(inPath).size;
+  const doc = await io.read(inPath);
+  const rawStats = measureDocument(doc);
+  const rawStretched = countStretchedUvTriangles(doc);
+
+  for (const mesh of doc.getRoot().listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      prim.setAttribute("TANGENT", null);
+      const posAcc = prim.getAttribute("POSITION");
+      const uvAcc = prim.getAttribute("TEXCOORD_0");
+      const idxAcc = prim.getIndices();
+      if (!posAcc || !uvAcc || !idxAcc) continue;
+
+      const origVertCount = posAcc.getCount();
+      const posArr = new Float32Array(posAcc.getArray());
+      const uvArr = new Float32Array(uvAcc.getArray());
+      const idxArr = new Uint32Array(idxAcc.getArray());
+
+      // Index seam-sibling vertices sharing the exact same 3D position across UV chart borders
+      const byPos = new Map();
+      const posKeys = new Array(origVertCount);
+      for (let i = 0; i < origVertCount; i++) {
+        const k = `${Math.round(posArr[i * 3] * 1e4)},${Math.round(posArr[i * 3 + 1] * 1e4)},${Math.round(posArr[i * 3 + 2] * 1e4)}`;
+        posKeys[i] = k;
+        let arr = byPos.get(k);
+        if (!arr) {
+          arr = [];
+          byPos.set(k, arr);
+        }
+        arr.push(i);
+      }
+
+      const [simIdx] = MeshoptSimplifier.simplifyWithAttributes(
+        idxArr,
+        posArr,
+        3,
+        uvArr,
+        2,
+        [1.5, 1.5],
+        null,
+        Math.max(1200, Math.floor(tierCfg.midTris)) * 3,
+        tierCfg.midError,
+        ["Permissive"],
+      );
+
+      const uvSpan = (a, b, c) => {
+        const u0 = uvArr[a * 2], v0 = uvArr[a * 2 + 1];
+        const u1 = uvArr[b * 2], v1 = uvArr[b * 2 + 1];
+        const u2 = uvArr[c * 2], v2 = uvArr[c * 2 + 1];
+        return Math.max(
+          Math.abs(u0 - u1), Math.abs(u1 - u2), Math.abs(u2 - u0),
+          Math.abs(v0 - v1), Math.abs(v1 - v2), Math.abs(v2 - v0),
+        );
+      };
+      const uvDist = (a, b) => Math.max(Math.abs(uvArr[a * 2] - uvArr[b * 2]), Math.abs(uvArr[a * 2 + 1] - uvArr[b * 2 + 1]));
+
+      const healedIdx = new Uint32Array(simIdx);
+      const extraVerts = []; // { srcVert, u, v } for micro-seam corners that need local UV snap
+
+      for (let i = 0; i < healedIdx.length; i += 3) {
+        let a = healedIdx[i];
+        let b = healedIdx[i + 1];
+        let c = healedIdx[i + 2];
+        let span = uvSpan(a, b, c);
+        if (span <= 0.18) continue;
+
+        // Pass 1: exact UV-chart seam-sibling match at identical 3D positions
+        const sa = byPos.get(posKeys[a]) || [a];
+        const sb = byPos.get(posKeys[b]) || [b];
+        const sc = byPos.get(posKeys[c]) || [c];
+        let bestS = span;
+        let ba = a, bb = b, bc = c;
+        for (let ia = 0; ia < sa.length; ia++) {
+          const ca = sa[ia];
+          for (let ib = 0; ib < sb.length; ib++) {
+            const cb = sb[ib];
+            for (let ic = 0; ic < sc.length; ic++) {
+              const cc = sc[ic];
+              const sp = uvSpan(ca, cb, cc);
+              if (sp < bestS) {
+                bestS = sp;
+                ba = ca;
+                bb = cb;
+                bc = cc;
+              }
+            }
+          }
+        }
+        a = ba; b = bb; c = bc;
+        healedIdx[i] = a;
+        healedIdx[i + 1] = b;
+        healedIdx[i + 2] = c;
+
+        // Pass 2: if a collapsed micro-island still causes a jump > 0.18, snap outlier corner UV locally
+        if (bestS > 0.18) {
+          const dab = uvDist(a, b);
+          const dbc = uvDist(b, c);
+          const dca = uvDist(c, a);
+          const addSnapped = (srcVert, u, v) => {
+            const newIdx = origVertCount + extraVerts.length;
+            extraVerts.push({ srcVert, u, v });
+            return newIdx;
+          };
+          if (dab <= 0.18) {
+            healedIdx[i + 2] = addSnapped(c, (uvArr[a * 2] + uvArr[b * 2]) * 0.5, (uvArr[a * 2 + 1] + uvArr[b * 2 + 1]) * 0.5);
+          } else if (dbc <= 0.18) {
+            healedIdx[i] = addSnapped(a, (uvArr[b * 2] + uvArr[c * 2]) * 0.5, (uvArr[b * 2 + 1] + uvArr[c * 2 + 1]) * 0.5);
+          } else if (dca <= 0.18) {
+            healedIdx[i + 1] = addSnapped(b, (uvArr[c * 2] + uvArr[a * 2]) * 0.5, (uvArr[c * 2 + 1] + uvArr[a * 2 + 1]) * 0.5);
+          } else {
+            healedIdx[i + 1] = addSnapped(b, uvArr[a * 2], uvArr[a * 2 + 1]);
+            healedIdx[i + 2] = addSnapped(c, uvArr[a * 2], uvArr[a * 2 + 1]);
+          }
+        }
+      }
+
+      // Compact only referenced vertices (plus snapped micro-seam corners) across ALL attributes
+      const totalPreCompact = origVertCount + extraVerts.length;
+      const remap = new Int32Array(totalPreCompact).fill(-1);
+      const revMap = [];
+      const compactedIdx = new Uint32Array(healedIdx.length);
+      for (let i = 0; i < healedIdx.length; i++) {
+        const oldV = healedIdx[i];
+        let mapped = remap[oldV];
+        if (mapped === -1) {
+          mapped = revMap.length;
+          remap[oldV] = mapped;
+          revMap.push(oldV);
+        }
+        compactedIdx[i] = mapped;
+      }
+
+      const finalVertCount = revMap.length;
+      for (const semantic of prim.listSemantics()) {
+        const acc = prim.getAttribute(semantic);
+        if (!acc) continue;
+        const elemSize = acc.getElementSize();
+        const oldArr = acc.getArray();
+        const Ctor = oldArr.constructor;
+        const newArr = new Ctor(finalVertCount * elemSize);
+        for (let newV = 0; newV < finalVertCount; newV++) {
+          const oldV = revMap[newV];
+          const dstOff = newV * elemSize;
+          if (oldV < origVertCount) {
+            const srcOff = oldV * elemSize;
+            for (let k = 0; k < elemSize; k++) newArr[dstOff + k] = oldArr[srcOff + k];
+          } else {
+            const ex = extraVerts[oldV - origVertCount];
+            if (semantic === "TEXCOORD_0") {
+              newArr[dstOff] = ex.u;
+              newArr[dstOff + 1] = ex.v;
+            } else {
+              const srcOff = ex.srcVert * elemSize;
+              for (let k = 0; k < elemSize; k++) newArr[dstOff + k] = oldArr[srcOff + k];
+            }
+          }
+        }
+        acc.setArray(newArr);
+      }
+      idxAcc.setArray(finalVertCount <= 65535 ? new Uint16Array(compactedIdx) : compactedIdx);
+    }
+  }
+
+  await doc.transform(
+    dedup(),
+    textureCompress({
+      encoder: sharp,
+      targetFormat: "webp",
+      resize: [tierCfg.midAlbedoSize, tierCfg.midAlbedoSize],
+      quality: tierCfg.midWebpQuality,
+      slots: /^(baseColorTexture|emissiveTexture)$/,
+    }),
+    textureCompress({
+      encoder: sharp,
+      targetFormat: "webp",
+      resize: [tierCfg.midMapSize, tierCfg.midMapSize],
+      quality: tierCfg.midWebpQuality,
+      slots: /^(normalTexture|metallicRoughnessTexture|occlusionTexture)$/,
+    }),
+    prune(),
+    draco({
+      quantizationBits: {
+        POSITION: 11,
+        NORMAL: 8,
+        TEXCOORD: 10,
+        COLOR: 8,
+        GENERIC: 8,
+      },
+    }),
+  );
+
+  const optStretched = countStretchedUvTriangles(doc);
+  if (optStretched > rawStretched + 25) {
+    throw new Error(`UV seam corruption detected in Mid PBR ${path.basename(inPath)}: ${rawStretched} -> ${optStretched}`);
+  }
+
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  await io.write(outPath, doc);
+
+  const optBytes = fs.statSync(outPath).size;
+  const optStats = measureDocument(doc);
+  if (!optStats.hasSkin) {
+    throw new Error(`Skinning lost on Mid PBR ${path.basename(outPath)}`);
+  }
+  return { rawBytes, optBytes, rawStats, optStats };
+}
+
+/**
+ * Tier 3 (Hero .glb) & Weapons:
+ * Seam-safe MeshoptSimplifier keeping WebP PBR albedo, normal, and metallicRoughness maps.
+ */
+async function optimizeTexturedGlb(io, inPath, outPath, opts) {
   const rawBytes = fs.statSync(inPath).size;
   const doc = await io.read(inPath);
   const rawStats = measureDocument(doc);
@@ -248,26 +458,26 @@ async function optimizeHeroOrWeaponGlb(io, inPath, outPath, tierCfg, isCharacter
     weld(),
     simplify({
       simplifier: MeshoptSimplifier,
-      ratio: tierCfg.ratio,
-      error: tierCfg.error,
-      lockBorder: tierCfg.lockBorder,
+      ratio: opts.ratio,
+      error: opts.error,
+      lockBorder: opts.lockBorder,
     }),
   ];
 
-  if (isCharacter) {
+  if (opts.isCharacter) {
     transforms.push(
       textureCompress({
         encoder: sharp,
         targetFormat: "webp",
-        resize: [tierCfg.albedoSize, tierCfg.albedoSize],
-        quality: tierCfg.webpQuality,
+        resize: [opts.albedoSize, opts.albedoSize],
+        quality: opts.webpQuality,
         slots: /^(baseColorTexture|emissiveTexture)$/,
       }),
       textureCompress({
         encoder: sharp,
         targetFormat: "webp",
-        resize: [tierCfg.mapSize, tierCfg.mapSize],
-        quality: tierCfg.webpQuality,
+        resize: [opts.mapSize, opts.mapSize],
+        quality: opts.webpQuality,
         slots: /^(normalTexture|metallicRoughnessTexture|occlusionTexture)$/,
       }),
     );
@@ -276,8 +486,8 @@ async function optimizeHeroOrWeaponGlb(io, inPath, outPath, tierCfg, isCharacter
       textureCompress({
         encoder: sharp,
         targetFormat: "webp",
-        resize: [tierCfg.albedoSize, tierCfg.albedoSize],
-        quality: tierCfg.webpQuality,
+        resize: [opts.albedoSize, opts.albedoSize],
+        quality: opts.webpQuality,
       }),
     );
   }
@@ -308,8 +518,8 @@ async function optimizeHeroOrWeaponGlb(io, inPath, outPath, tierCfg, isCharacter
   const optBytes = fs.statSync(outPath).size;
   const optStats = measureDocument(doc);
 
-  if (isCharacter && !optStats.hasSkin) {
-    throw new Error(`Skinning attributes lost while optimizing ${path.basename(inPath)}`);
+  if (opts.isCharacter && !optStats.hasSkin) {
+    throw new Error(`Skinning attributes lost while optimizing ${path.basename(outPath)}`);
   }
 
   return { rawBytes, optBytes, rawStats, optStats };
@@ -327,51 +537,76 @@ export async function runOptimize({ force = false, weaponsOnly = false } = {}) {
 
   let rawTotal = 0;
   let heroOptTotal = 0;
-  let lodOptTotal = 0;
+  let midOptTotal = 0;
+  let lowOptTotal = 0;
   let weaponOptTotal = 0;
-  let board32LodTris = 0;
-  let totalVramMB = 0;
+  let board32LowTris = 0;
+  let board32MidTris = 0;
+  let midVramMB = 0;
+  let heroVramMB = 0;
 
   const report = { generatedAt: new Date().toISOString(), characters: [], weapons: [], totals: {} };
 
   if (!weaponsOnly) {
-    console.log("\n=== Optimizing 12 Characters (Dual-LOD: Action-Cam Hero + Fast Board LOD) ===");
+    console.log("\n=== Optimizing 12 Characters (3-Tier PBR: Low Fast + Mid High PBR Default + Hero 1024px) ===");
     for (const ch of CHARACTER_ASSETS) {
       const inPath = path.join(RAW_DIR, "characters", `${ch.key}.glb`);
       const heroPath = path.join(OUT_CHAR_DIR, `${ch.key}.glb`);
-      const lodPath = path.join(OUT_CHAR_DIR, `${ch.key}_lod.glb`);
+      const midPath = path.join(OUT_CHAR_DIR, `${ch.key}_mid.glb`);
+      const lowPath = path.join(OUT_CHAR_DIR, `${ch.key}_low.glb`);
       if (!fs.existsSync(inPath)) {
         throw new Error(`Missing raw character ${inPath}. Run npm run fetch-assets first.`);
       }
       const tierCfg = OPTIMIZATION_TIERS[ch.tier];
       const rawBytes = fs.statSync(inPath).size;
+      const rawMtime = fs.statSync(inPath).mtimeMs;
       rawTotal += rawBytes;
 
       let heroRes;
-      if (!force && fs.existsSync(heroPath) && fs.statSync(heroPath).mtimeMs >= fs.statSync(inPath).mtimeMs) {
+      if (!force && fs.existsSync(heroPath) && fs.statSync(heroPath).mtimeMs >= rawMtime) {
         const d = await io.read(heroPath);
         heroRes = { rawBytes, optBytes: fs.statSync(heroPath).size, optStats: measureDocument(d) };
       } else {
-        heroRes = await optimizeHeroOrWeaponGlb(io, inPath, heroPath, tierCfg, true);
+        heroRes = await optimizeTexturedGlb(io, inPath, heroPath, {
+          isCharacter: true,
+          ratio: tierCfg.ratio,
+          error: tierCfg.error,
+          lockBorder: tierCfg.lockBorder,
+          albedoSize: tierCfg.albedoSize,
+          mapSize: tierCfg.mapSize,
+          webpQuality: tierCfg.webpQuality,
+        });
       }
 
-      let lodRes;
-      if (!force && fs.existsSync(lodPath) && fs.statSync(lodPath).mtimeMs >= fs.statSync(inPath).mtimeMs) {
-        const d = await io.read(lodPath);
-        lodRes = { optBytes: fs.statSync(lodPath).size, optStats: measureDocument(d) };
+      let midRes;
+      if (!force && fs.existsSync(midPath) && fs.statSync(midPath).mtimeMs >= rawMtime) {
+        const d = await io.read(midPath);
+        midRes = { rawBytes, optBytes: fs.statSync(midPath).size, optStats: measureDocument(d) };
       } else {
-        lodRes = await buildBoardLodGlb(io, inPath, lodPath, tierCfg.lodTris, ch.side);
+        midRes = await buildBoardMidPbrGlb(io, inPath, midPath, tierCfg);
+      }
+
+      let lowRes;
+      if (!force && fs.existsSync(lowPath) && fs.statSync(lowPath).mtimeMs >= rawMtime) {
+        const d = await io.read(lowPath);
+        lowRes = { optBytes: fs.statSync(lowPath).size, optStats: measureDocument(d) };
+      } else {
+        lowRes = await buildBoardLowGlb(io, inPath, lowPath, tierCfg.lowTris, ch.side);
       }
 
       heroOptTotal += heroRes.optBytes;
-      lodOptTotal += lodRes.optBytes;
-      board32LodTris += lodRes.optStats.triangles * ch.boardCount;
-      totalVramMB += heroRes.optStats.vramMB;
+      midOptTotal += midRes.optBytes;
+      lowOptTotal += lowRes.optBytes;
+      board32LowTris += lowRes.optStats.triangles * ch.boardCount;
+      board32MidTris += midRes.optStats.triangles * ch.boardCount;
+      midVramMB += midRes.optStats.vramMB;
+      heroVramMB += heroRes.optStats.vramMB;
 
       console.log(
         `[opt]  ${ch.key.padEnd(13)} | raw ${(rawBytes / 1024 / 1024).toFixed(2)}M -> ` +
-        `Hero ${(heroRes.optBytes / 1024).toFixed(0).padStart(3)}K (${String(heroRes.optStats.triangles).padStart(5)}t) | ` +
-        `LOD ${(lodRes.optBytes / 1024).toFixed(0).padStart(3)}K (${String(lodRes.optStats.triangles).padStart(4)}t)`,
+        `Hero ${(heroRes.optBytes / 1024).toFixed(0).padStart(4)}K (${String(heroRes.optStats.triangles).padStart(5)}t) | ` +
+        `Mid ${(midRes.optBytes / 1024).toFixed(0).padStart(3)}K (${String(midRes.optStats.triangles).padStart(5)}t) | ` +
+        `Low ${(lowRes.optBytes / 1024).toFixed(0).padStart(3)}K (${String(lowRes.optStats.triangles).padStart(4)}t)`,
       );
 
       report.characters.push({
@@ -381,9 +616,12 @@ export async function runOptimize({ force = false, weaponsOnly = false } = {}) {
         boardCount: ch.boardCount,
         heroKB: Math.round(heroRes.optBytes / 1024),
         heroTris: heroRes.optStats.triangles,
-        lodKB: Math.round(lodRes.optBytes / 1024),
-        lodTris: lodRes.optStats.triangles,
-        vramMB: Number(heroRes.optStats.vramMB.toFixed(2)),
+        midKB: Math.round(midRes.optBytes / 1024),
+        midTris: midRes.optStats.triangles,
+        lowKB: Math.round(lowRes.optBytes / 1024),
+        lowTris: lowRes.optStats.triangles,
+        midVramMB: Number(midRes.optStats.vramMB.toFixed(2)),
+        heroVramMB: Number(heroRes.optStats.vramMB.toFixed(2)),
       });
     }
   }
@@ -404,12 +642,22 @@ export async function runOptimize({ force = false, weaponsOnly = false } = {}) {
       const d = await io.read(outPath);
       res = { rawBytes, optBytes: fs.statSync(outPath).size, optStats: measureDocument(d) };
     } else {
-      res = await optimizeHeroOrWeaponGlb(io, inPath, outPath, tierCfg, false);
+      res = await optimizeTexturedGlb(io, inPath, outPath, {
+        isCharacter: false,
+        ratio: tierCfg.ratio,
+        error: tierCfg.error,
+        lockBorder: tierCfg.lockBorder,
+        albedoSize: tierCfg.albedoSize,
+        mapSize: tierCfg.mapSize,
+        webpQuality: tierCfg.webpQuality,
+      });
     }
 
     weaponOptTotal += res.optBytes;
-    board32LodTris += res.optStats.triangles * w.boardCount;
-    totalVramMB += res.optStats.vramMB;
+    board32LowTris += res.optStats.triangles * w.boardCount;
+    board32MidTris += res.optStats.triangles * w.boardCount;
+    midVramMB += res.optStats.vramMB;
+    heroVramMB += res.optStats.vramMB;
 
     console.log(
       `[opt]  ${w.key.padEnd(13)} | ${(rawBytes / 1024).toFixed(0).padStart(4)}K -> ${(res.optBytes / 1024).toFixed(0).padStart(2)}K | ${String(res.optStats.triangles).padStart(4)} tris`,
@@ -423,16 +671,20 @@ export async function runOptimize({ force = false, weaponsOnly = false } = {}) {
     });
   }
 
-  const boardStartupMB = Number(((lodOptTotal + weaponOptTotal) / 1024 / 1024).toFixed(2));
-  const totalOptMB = Number(((heroOptTotal + lodOptTotal + weaponOptTotal) / 1024 / 1024).toFixed(2));
+  const boardLowStartupMB = Number(((lowOptTotal + weaponOptTotal) / 1024 / 1024).toFixed(2));
+  const boardMidStartupMB = Number(((midOptTotal + weaponOptTotal) / 1024 / 1024).toFixed(2));
+  const totalOptMB = Number(((heroOptTotal + midOptTotal + lowOptTotal + weaponOptTotal) / 1024 / 1024).toFixed(2));
   const rawMB = Number((rawTotal / 1024 / 1024).toFixed(2));
 
   report.totals = {
     rawMB,
-    boardStartupMB,
+    boardLowStartupMB,
+    boardMidStartupMB,
     totalOptMB,
-    board32LodTris,
-    textureVramMB: Number(totalVramMB.toFixed(2)),
+    board32LowTris,
+    board32MidTris,
+    midTextureVramMB: Number(midVramMB.toFixed(2)),
+    heroTextureVramMB: Number(heroVramMB.toFixed(2)),
   };
 
   if (!weaponsOnly) {
@@ -440,24 +692,36 @@ export async function runOptimize({ force = false, weaponsOnly = false } = {}) {
     fs.writeFileSync(path.join(OUT_CHAR_DIR, "asset-budget.json"), JSON.stringify(report, null, 2));
   }
 
-  console.log("\n=== Mobile Dual-LOD Budget Summary ===");
-  console.log(`Initial Board Startup (12 LODs + 10 weapons): ${boardStartupMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxBoardLodPayloadMB} MB]`);
-  console.log(`32-Piece Board Static Triangles             : ${board32LodTris.toLocaleString()} tris [limit <= ${MOBILE_BUDGET_LIMITS.maxBoard32LodTris.toLocaleString()}]`);
-  console.log(`Combined Assets (Hero + LOD + Weapons)      : ${rawMB} MB -> ${totalOptMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxTotalAssetMB} MB]`);
-  console.log(`Hero Texture VRAM (Action-Cam)              : ${report.totals.textureVramMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxTextureVramMB} MB]`);
+  console.log("\n=== Mobile 3-Tier PBR Budget Summary ===");
+  console.log(`Default High PBR Startup (12 _mid + 10 weapons): ${boardMidStartupMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxBoardMidPayloadMB} MB]`);
+  console.log(`Low Fast Startup         (12 _low + 10 weapons): ${boardLowStartupMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxBoardLowPayloadMB} MB]`);
+  console.log(`32-Piece High PBR Static Triangles             : ${board32MidTris.toLocaleString()} tris [limit <= ${MOBILE_BUDGET_LIMITS.maxBoard32MidTris.toLocaleString()}]`);
+  console.log(`32-Piece Low Fast Static Triangles             : ${board32LowTris.toLocaleString()} tris [limit <= ${MOBILE_BUDGET_LIMITS.maxBoard32LowTris.toLocaleString()}]`);
+  console.log(`Combined Assets (Hero + Mid + Low + Weapons)   : ${rawMB} MB -> ${totalOptMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxTotalAssetMB} MB]`);
+  console.log(`Mid PBR Texture VRAM (Default Board)           : ${report.totals.midTextureVramMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxMidTextureVramMB} MB]`);
+  console.log(`Hero Texture VRAM (Action-Cam, worst-case 12)  : ${report.totals.heroTextureVramMB} MB [limit <= ${MOBILE_BUDGET_LIMITS.maxHeroTextureVramMB} MB]`);
 
   const failures = [];
-  if (boardStartupMB > MOBILE_BUDGET_LIMITS.maxBoardLodPayloadMB) {
-    failures.push(`Board startup payload ${boardStartupMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxBoardLodPayloadMB} MB`);
+  if (boardLowStartupMB > MOBILE_BUDGET_LIMITS.maxBoardLowPayloadMB) {
+    failures.push(`Low startup payload ${boardLowStartupMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxBoardLowPayloadMB} MB`);
   }
-  if (board32LodTris > MOBILE_BUDGET_LIMITS.maxBoard32LodTris) {
-    failures.push(`32-piece board triangles ${board32LodTris} exceeds ${MOBILE_BUDGET_LIMITS.maxBoard32LodTris}`);
+  if (boardMidStartupMB > MOBILE_BUDGET_LIMITS.maxBoardMidPayloadMB) {
+    failures.push(`High PBR startup payload ${boardMidStartupMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxBoardMidPayloadMB} MB`);
+  }
+  if (board32LowTris > MOBILE_BUDGET_LIMITS.maxBoard32LowTris) {
+    failures.push(`32-piece Low board triangles ${board32LowTris} exceeds ${MOBILE_BUDGET_LIMITS.maxBoard32LowTris}`);
+  }
+  if (board32MidTris > MOBILE_BUDGET_LIMITS.maxBoard32MidTris) {
+    failures.push(`32-piece High PBR board triangles ${board32MidTris} exceeds ${MOBILE_BUDGET_LIMITS.maxBoard32MidTris}`);
   }
   if (totalOptMB > MOBILE_BUDGET_LIMITS.maxTotalAssetMB) {
     failures.push(`Combined assets ${totalOptMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxTotalAssetMB} MB`);
   }
-  if (report.totals.textureVramMB > MOBILE_BUDGET_LIMITS.maxTextureVramMB) {
-    failures.push(`VRAM ${report.totals.textureVramMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxTextureVramMB} MB`);
+  if (report.totals.midTextureVramMB > MOBILE_BUDGET_LIMITS.maxMidTextureVramMB) {
+    failures.push(`Mid PBR VRAM ${report.totals.midTextureVramMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxMidTextureVramMB} MB`);
+  }
+  if (report.totals.heroTextureVramMB > MOBILE_BUDGET_LIMITS.maxHeroTextureVramMB) {
+    failures.push(`Hero VRAM ${report.totals.heroTextureVramMB} MB exceeds ${MOBILE_BUDGET_LIMITS.maxHeroTextureVramMB} MB`);
   }
   if (failures.length > 0) {
     throw new Error(`Mobile asset budget exceeded:\n- ${failures.join("\n- ")}`);

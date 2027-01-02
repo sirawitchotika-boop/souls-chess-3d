@@ -79,55 +79,371 @@ export function createStudioPMREM(renderer: THREE.WebGLRenderer): THREE.Texture 
   return rt.texture;
 }
 
-function createStoneTexture(baseHex: string, crackHex: string, seedOffset: number): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext("2d")!;
-  ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 256, 256);
-
-  let seed = seedOffset * 97 + 13;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  for (let i = 0; i < 160; i++) {
-    const x = rnd() * 256;
-    const y = rnd() * 256;
-    const r = 6 + rnd() * 22;
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    const bright = rnd() > 0.5;
-    g.addColorStop(0, bright ? "rgba(255,248,236,0.055)" : "rgba(0,0,0,0.09)");
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
-  }
+}
 
-  ctx.strokeStyle = crackHex;
-  ctx.lineWidth = 3;
-  ctx.strokeRect(12, 12, 232, 232);
-  ctx.lineWidth = 1.2;
-  ctx.strokeRect(20, 20, 216, 216);
+interface ProceduralPbrMaps {
+  albedo: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+  roughness: THREE.CanvasTexture;
+}
 
-  for (let c = 0; c < 5; c++) {
-    let x = rnd() * 256;
-    let y = rnd() * 256;
-    ctx.beginPath();
-    ctx.lineWidth = 0.7 + rnd() * 0.9;
-    ctx.moveTo(x, y);
-    for (let s = 0; s < 4; s++) {
-      x += (rnd() - 0.5) * 44;
-      y += (rnd() - 0.5) * 44;
-      ctx.lineTo(x, y);
+/**
+ * Generates battle-scarred 512px procedural stone chess tile PBR maps (albedo + bump + roughness):
+ * - Weathered mottling & ash dust patches
+ * - Jagged fracture cracks with bright chipped bevel rims
+ * - Chipped stone edges & recessed dark grout border with faint gothic moss in seams
+ * - Strong light-vs-dark chess readability preserved at every camera elevation
+ */
+function createBattleScarredStoneMaps(isLight: boolean, seed: number): ProceduralPbrMaps {
+  const S = 512;
+  const rnd = mulberry32(seed);
+
+  const albedoCanvas = document.createElement("canvas");
+  albedoCanvas.width = S;
+  albedoCanvas.height = S;
+  const actx = albedoCanvas.getContext("2d")!;
+
+  const bumpCanvas = document.createElement("canvas");
+  bumpCanvas.width = S;
+  bumpCanvas.height = S;
+  const bctx = bumpCanvas.getContext("2d")!;
+
+  const roughCanvas = document.createElement("canvas");
+  roughCanvas.width = S;
+  roughCanvas.height = S;
+  const rctx = roughCanvas.getContext("2d")!;
+
+  // Base stone tone (strong chess contrast: warm weathered limestone vs deep obsidian-slate)
+  actx.fillStyle = isLight ? "#6b6052" : "#212531";
+  actx.fillRect(0, 0, S, S);
+  bctx.fillStyle = "#888888";
+  bctx.fillRect(0, 0, S, S);
+  rctx.fillStyle = isLight ? "#c6c6c6" : "#b8b8b8";
+  rctx.fillRect(0, 0, S, S);
+
+  // Stone grain mottling, mineral veins & worn ash dust
+  for (let i = 0; i < 360; i++) {
+    const x = rnd() * S;
+    const y = rnd() * S;
+    const r = 10 + rnd() * 48;
+    const bright = rnd() > 0.48;
+
+    const ag = actx.createRadialGradient(x, y, 0, x, y, r);
+    if (isLight) {
+      ag.addColorStop(0, bright ? "rgba(232, 218, 194, 0.085)" : "rgba(24, 18, 14, 0.11)");
+    } else {
+      ag.addColorStop(0, bright ? "rgba(130, 145, 175, 0.068)" : "rgba(5, 6, 11, 0.16)");
     }
-    ctx.stroke();
+    ag.addColorStop(1, "rgba(0, 0, 0, 0)");
+    actx.fillStyle = ag;
+    actx.fillRect(x - r, y - r, r * 2, r * 2);
+
+    const bg = bctx.createRadialGradient(x, y, 0, x, y, r * 0.85);
+    bg.addColorStop(0, bright ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.09)");
+    bg.addColorStop(1, "rgba(0,0,0,0)");
+    bctx.fillStyle = bg;
+    bctx.fillRect(x - r, y - r, r * 2, r * 2);
+
+    const rg = rctx.createRadialGradient(x, y, 0, x, y, r);
+    rg.addColorStop(0, bright ? "rgba(255,255,255,0.08)" : "rgba(70,70,70,0.08)");
+    rg.addColorStop(1, "rgba(0,0,0,0)");
+    rctx.fillStyle = rg;
+    rctx.fillRect(x - r, y - r, r * 2, r * 2);
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 2;
-  return tex;
+  // Fine stone pitting speckles
+  for (let i = 0; i < 650; i++) {
+    const x = rnd() * S;
+    const y = rnd() * S;
+    const sz = 1 + rnd() * 2.6;
+    const dark = rnd() > 0.35;
+    actx.fillStyle = dark ? "rgba(8, 7, 10, 0.18)" : "rgba(235, 224, 206, 0.10)";
+    actx.fillRect(x, y, sz, sz);
+    bctx.fillStyle = dark ? "rgba(35, 35, 35, 0.25)" : "rgba(215, 215, 215, 0.18)";
+    bctx.fillRect(x, y, sz, sz);
+  }
+
+  // Subtle ash dust drifting near edges & corners
+  for (let i = 0; i < 24; i++) {
+    const onEdge = rnd() > 0.35;
+    const x = onEdge ? (rnd() > 0.5 ? rnd() * 88 : S - rnd() * 88) : rnd() * S;
+    const y = onEdge ? rnd() * S : (rnd() > 0.5 ? rnd() * 88 : S - rnd() * 88);
+    const r = 24 + rnd() * 44;
+    const g = actx.createRadialGradient(x, y, 2, x, y, r);
+    g.addColorStop(0, isLight ? "rgba(182, 174, 162, 0.13)" : "rgba(116, 122, 134, 0.11)");
+    g.addColorStop(1, "rgba(0, 0, 0, 0)");
+    actx.fillStyle = g;
+    actx.fillRect(x - r, y - r, r * 2, r * 2);
+
+    const rg = rctx.createRadialGradient(x, y, 2, x, y, r);
+    rg.addColorStop(0, "rgba(245, 245, 245, 0.26)");
+    rg.addColorStop(1, "rgba(0, 0, 0, 0)");
+    rctx.fillStyle = rg;
+    rctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  // Recessed outer grout seam + faint cathedral moss nestled in dark grout
+  actx.strokeStyle = isLight ? "rgba(26, 21, 16, 0.85)" : "rgba(7, 8, 13, 0.92)";
+  actx.lineWidth = 14;
+  actx.strokeRect(7, 7, S - 14, S - 14);
+
+  bctx.strokeStyle = "#1a1a1a";
+  bctx.lineWidth = 16;
+  bctx.strokeRect(8, 8, S - 16, S - 16);
+
+  rctx.strokeStyle = "#f2f2f2";
+  rctx.lineWidth = 18;
+  rctx.strokeRect(9, 9, S - 18, S - 18);
+
+  // Subtle muted moss wisps strictly inside the outer grout seam
+  for (let m = 0; m < 16; m++) {
+    const side = Math.floor(rnd() * 4);
+    const t = 22 + rnd() * (S - 44);
+    const mx = side === 0 ? t : side === 1 ? S - 10 - rnd() * 14 : side === 2 ? t : 10 + rnd() * 14;
+    const my = side === 0 ? 10 + rnd() * 14 : side === 1 ? t : side === 2 ? S - 10 - rnd() * 14 : t;
+    const mr = 8 + rnd() * 16;
+    const mg = actx.createRadialGradient(mx, my, 1, mx, my, mr);
+    mg.addColorStop(0, isLight ? "rgba(56, 72, 46, 0.34)" : "rgba(42, 62, 48, 0.32)");
+    mg.addColorStop(1, "rgba(42, 58, 40, 0)");
+    actx.fillStyle = mg;
+    actx.fillRect(mx - mr, my - mr, mr * 2, mr * 2);
+  }
+
+  // Carved inner bevel inset framing the tile
+  actx.strokeStyle = isLight ? "rgba(218, 200, 172, 0.24)" : "rgba(110, 128, 160, 0.16)";
+  actx.lineWidth = 2.4;
+  actx.strokeRect(24, 24, S - 48, S - 48);
+  bctx.strokeStyle = "#b8b8b8";
+  bctx.lineWidth = 3;
+  bctx.strokeRect(24, 24, S - 48, S - 48);
+
+  actx.strokeStyle = isLight ? "rgba(28, 22, 16, 0.44)" : "rgba(8, 10, 15, 0.62)";
+  actx.lineWidth = 2.0;
+  actx.strokeRect(32, 32, S - 64, S - 64);
+  bctx.strokeStyle = "#484848";
+  bctx.lineWidth = 2.4;
+  bctx.strokeRect(32, 32, S - 64, S - 64);
+
+  // Chipped edge notches along stone perimeter
+  for (let ch = 0; ch < 9; ch++) {
+    const edge = Math.floor(rnd() * 4);
+    const pos = 44 + rnd() * (S - 88);
+    const cx = edge === 0 ? pos : edge === 1 ? S - 16 : edge === 2 ? pos : 16;
+    const cy = edge === 0 ? 16 : edge === 1 ? pos : edge === 2 ? S - 16 : pos;
+    const rad = 5 + rnd() * 11;
+    actx.fillStyle = isLight ? "rgba(32, 26, 20, 0.56)" : "rgba(8, 9, 14, 0.72)";
+    actx.beginPath();
+    actx.moveTo(cx - rad, cy - rad * 0.5);
+    actx.lineTo(cx + rad * 0.6, cy - rad);
+    actx.lineTo(cx + rad, cy + rad * 0.5);
+    actx.lineTo(cx - rad * 0.4, cy + rad * 0.8);
+    actx.closePath();
+    actx.fill();
+
+    bctx.fillStyle = "#2c2c2c";
+    bctx.beginPath();
+    bctx.arc(cx, cy, rad * 0.85, 0, Math.PI * 2);
+    bctx.fill();
+  }
+
+  // Jagged battle-scarred fracture cracks (dark fissure + bright chipped micro-edge + deep bump channel)
+  for (let c = 0; c < 9; c++) {
+    let x = 36 + rnd() * (S - 72);
+    let y = 36 + rnd() * (S - 72);
+    const pts: Array<[number, number]> = [[x, y]];
+    const segs = 4 + Math.floor(rnd() * 4);
+    let ang = rnd() * Math.PI * 2;
+    for (let s = 0; s < segs; s++) {
+      ang += (rnd() - 0.5) * 1.15;
+      const len = 18 + rnd() * 42;
+      x = Math.max(14, Math.min(S - 14, x + Math.cos(ang) * len));
+      y = Math.max(14, Math.min(S - 14, y + Math.sin(ang) * len));
+      pts.push([x, y]);
+    }
+    const w = 1.2 + rnd() * 1.9;
+
+    // Bright chipped highlight edge
+    actx.beginPath();
+    actx.strokeStyle = isLight ? "rgba(232, 218, 192, 0.24)" : "rgba(130, 146, 178, 0.16)";
+    actx.lineWidth = w + 1.0;
+    actx.moveTo(pts[0][0] + 1.5, pts[0][1] + 1.5);
+    for (let i = 1; i < pts.length; i++) actx.lineTo(pts[i][0] + 1.5, pts[i][1] + 1.5);
+    actx.stroke();
+
+    // Dark fissure core
+    actx.beginPath();
+    actx.strokeStyle = isLight ? "rgba(22, 17, 13, 0.68)" : "rgba(6, 7, 12, 0.84)";
+    actx.lineWidth = w;
+    actx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) actx.lineTo(pts[i][0], pts[i][1]);
+    actx.stroke();
+
+    // Deep bump groove & high roughness along crack
+    bctx.beginPath();
+    bctx.strokeStyle = "#141414";
+    bctx.lineWidth = w + 1.4;
+    bctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) bctx.lineTo(pts[i][0], pts[i][1]);
+    bctx.stroke();
+
+    rctx.beginPath();
+    rctx.strokeStyle = "#f4f4f4";
+    rctx.lineWidth = w + 2.4;
+    rctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) rctx.lineTo(pts[i][0], pts[i][1]);
+    rctx.stroke();
+  }
+
+  const albedo = new THREE.CanvasTexture(albedoCanvas);
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.anisotropy = 4;
+
+  const bump = new THREE.CanvasTexture(bumpCanvas);
+  bump.anisotropy = 4;
+
+  const roughness = new THREE.CanvasTexture(roughCanvas);
+  roughness.anisotropy = 4;
+
+  return { albedo, bump, roughness };
+}
+
+/**
+ * Generates a 512x128 tarnished engraved runic bronze strip texture set for the board border frame.
+ */
+function createRunicBronzeMaps(): ProceduralPbrMaps {
+  const W = 512;
+  const H = 128;
+  const rnd = mulberry32(7717);
+
+  const aCanvas = document.createElement("canvas");
+  aCanvas.width = W;
+  aCanvas.height = H;
+  const actx = aCanvas.getContext("2d")!;
+
+  const bCanvas = document.createElement("canvas");
+  bCanvas.width = W;
+  bCanvas.height = H;
+  const bctx = bCanvas.getContext("2d")!;
+
+  const rCanvas = document.createElement("canvas");
+  rCanvas.width = W;
+  rCanvas.height = H;
+  const rctx = rCanvas.getContext("2d")!;
+
+  // Aged tarnished bronze base
+  const grad = actx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, "#684d2c");
+  grad.addColorStop(0.22, "#9a7644");
+  grad.addColorStop(0.5, "#836238");
+  grad.addColorStop(0.78, "#9b7846");
+  grad.addColorStop(1, "#5c4326");
+  actx.fillStyle = grad;
+  actx.fillRect(0, 0, W, H);
+
+  bctx.fillStyle = "#8c8c8c";
+  bctx.fillRect(0, 0, W, H);
+  rctx.fillStyle = "#7c7c7c";
+  rctx.fillRect(0, 0, W, H);
+
+  // Tarnish & verdigris oxidation flecks
+  for (let i = 0; i < 140; i++) {
+    const x = rnd() * W;
+    const y = rnd() * H;
+    const rx = 6 + rnd() * 24;
+    const ry = 4 + rnd() * 14;
+    const patina = rnd() > 0.72;
+    actx.fillStyle = patina ? "rgba(62, 92, 78, 0.24)" : "rgba(28, 18, 10, 0.22)";
+    actx.beginPath();
+    actx.ellipse(x, y, rx, ry, rnd() * Math.PI, 0, Math.PI * 2);
+    actx.fill();
+
+    rctx.fillStyle = patina ? "rgba(235, 235, 235, 0.35)" : "rgba(180, 180, 180, 0.22)";
+    rctx.beginPath();
+    rctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    rctx.fill();
+  }
+
+  // Engraved double border rails
+  for (const ry of [16, H - 16]) {
+    actx.strokeStyle = "#312111";
+    actx.lineWidth = 4;
+    actx.beginPath();
+    actx.moveTo(0, ry);
+    actx.lineTo(W, ry);
+    actx.stroke();
+
+    bctx.strokeStyle = "#222222";
+    bctx.lineWidth = 5;
+    bctx.beginPath();
+    bctx.moveTo(0, ry);
+    bctx.lineTo(W, ry);
+    bctx.stroke();
+  }
+
+  // Etched gothic geometric runes repeated along the bronze border
+  const runeCount = 16;
+  const step = W / runeCount;
+  for (let i = 0; i < runeCount; i++) {
+    const cx = (i + 0.5) * step;
+    const cy = H * 0.5;
+    const drawRune = (ctx: CanvasRenderingContext2D, color: string, width: number) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      // Central spear stem + angular gothic serifs
+      ctx.moveTo(cx, cy - 26);
+      ctx.lineTo(cx, cy + 26);
+      if (i % 3 === 0) {
+        ctx.moveTo(cx - 10, cy - 10);
+        ctx.lineTo(cx, cy - 24);
+        ctx.lineTo(cx + 10, cy - 10);
+        ctx.moveTo(cx - 9, cy + 8);
+        ctx.lineTo(cx + 9, cy - 4);
+      } else if (i % 3 === 1) {
+        ctx.moveTo(cx - 10, cy);
+        ctx.lineTo(cx, cy - 18);
+        ctx.lineTo(cx + 10, cy);
+        ctx.lineTo(cx, cy + 18);
+        ctx.closePath();
+      } else {
+        ctx.moveTo(cx - 10, cy - 16);
+        ctx.lineTo(cx + 10, cy + 16);
+        ctx.moveTo(cx + 10, cy - 14);
+        ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+    };
+    drawRune(actx, "#2a1b0d", 3.4);
+    drawRune(actx, "rgba(232, 190, 114, 0.42)", 1.3);
+    drawRune(bctx, "#1c1c1c", 4.2);
+    drawRune(rctx, "#dcdcdc", 4.0);
+  }
+
+  const albedo = new THREE.CanvasTexture(aCanvas);
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.RepeatWrapping;
+  albedo.repeat.set(4, 1);
+  albedo.anisotropy = 4;
+
+  const bump = new THREE.CanvasTexture(bCanvas);
+  bump.wrapS = THREE.RepeatWrapping;
+  bump.repeat.set(4, 1);
+  bump.anisotropy = 4;
+
+  const roughness = new THREE.CanvasTexture(rCanvas);
+  roughness.wrapS = THREE.RepeatWrapping;
+  roughness.repeat.set(4, 1);
+  roughness.anisotropy = 4;
+
+  return { albedo, bump, roughness };
 }
 
 function createContactShadowTexture(): THREE.CanvasTexture {
@@ -152,7 +468,6 @@ function createEmblemTexture(side: PieceSide, piece: PieceType): THREE.CanvasTex
   ctx.clearRect(0, 0, 128, 128);
 
   const isW = side === "white";
-  // High-contrast dark medallion with gilded ember or abyssal blue ring
   ctx.beginPath();
   ctx.arc(64, 64, 56, 0, Math.PI * 2);
   ctx.fillStyle = isW ? "#1f150c" : "#0b1424";
@@ -161,7 +476,6 @@ function createEmblemTexture(side: PieceSide, piece: PieceType): THREE.CanvasTex
   ctx.strokeStyle = isW ? "#ffbe5c" : "#5cbfff";
   ctx.stroke();
 
-  // Crisp Staunton chess icon
   ctx.font = "700 72px 'DejaVu Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
@@ -179,10 +493,10 @@ function createLabelStripTexture(labels: string[]): THREE.CanvasTexture {
   canvas.height = 64;
   const ctx = canvas.getContext("2d")!;
   ctx.clearRect(0, 0, 1024, 64);
-  ctx.font = "700 32px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+  ctx.font = "700 30px Georgia, 'Times New Roman', serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = "rgba(214, 184, 134, 0.72)";
+  ctx.fillStyle = "rgba(222, 188, 130, 0.78)";
   const step = 1024 / labels.length;
   for (let i = 0; i < labels.length; i++) {
     ctx.fillText(labels[i], step * (i + 0.5), 34);
@@ -199,7 +513,6 @@ function createDangerTileTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d")!;
   ctx.clearRect(0, 0, 128, 128);
 
-  // Subtle translucent crimson wash with a crisp danger border that reads on both light and dark stone
   const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 64);
   g.addColorStop(0, "rgba(218, 42, 54, 0.26)");
   g.addColorStop(0.76, "rgba(186, 26, 40, 0.44)");
@@ -226,6 +539,7 @@ function createSquareOutlineGeometry(outerHalf: number, innerHalf: number): THRE
 
   const hole = new THREE.Path();
   hole.moveTo(-innerHalf, -innerHalf);
+  hole.moveTo(-innerHalf, -innerHalf);
   hole.lineTo(-innerHalf, innerHalf);
   hole.lineTo(innerHalf, innerHalf);
   hole.lineTo(innerHalf, -innerHalf);
@@ -243,26 +557,24 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     antialias: true,
     powerPreference: "high-performance",
   });
-  // Cap pixelRatio to 1.5 on high-DPR Android phones (~44% fewer fragment pixels, crisp visual quality)
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.28;
+  renderer.toneMappingExposure = 1.26;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  // Disable expensive dynamic 32-piece shadow map pass; use baked contact shadow discs under each piece instead
   renderer.shadowMap.enabled = false;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x09080d);
-  scene.fog = new THREE.FogExp2(0x09080d, 0.015);
+  scene.fog = new THREE.FogExp2(0x09080d, 0.0135);
 
   const envTex = createStudioPMREM(renderer);
   scene.environment = envTex;
 
-  const camera = new THREE.PerspectiveCamera(40, 1, 0.2, 95);
+  const camera = new THREE.PerspectiveCamera(40, 1, 0.2, 115);
   camera.position.set(0, 14.2, 14.4);
 
-  // Bright, sculpted Soulslike chiaroscuro lighting tuned for clear White vs Black distinction
-  const hemi = new THREE.HemisphereLight(0xb2c8f0, 0x473022, 0.92);
+  // Sculpted Soulslike chiaroscuro lighting tuned for clear White vs Black distinction
+  const hemi = new THREE.HemisphereLight(0xb2c8f0, 0x473022, 0.90);
   scene.add(hemi);
 
   const keyLight = new THREE.DirectionalLight(0xffd29a, 3.25);
@@ -279,53 +591,94 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
 
   // Crypt floor plane
   const floorMat = new THREE.MeshStandardMaterial({ color: 0x0d0b12, roughness: 0.94, metalness: 0.06 });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), floorMat);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(110, 110), floorMat);
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -0.34;
   scene.add(floor);
 
-  // Sculpted obsidian + aged bronze outer frame around the 8x8 arena
+  // Sculpted obsidian plinth + tarnished engraved runic bronze border framing the 8x8 grid
   const boardSpan = TILE_SIZE * 8;
-  const frameOuter = boardSpan + 1.15;
-  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x17141d, roughness: 0.72, metalness: 0.24 });
+  const frameOuter = boardSpan + 1.24;
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x15121b, roughness: 0.74, metalness: 0.22 });
   const boardPlinth = new THREE.Mesh(new THREE.BoxGeometry(frameOuter, 0.34, frameOuter), plinthMat);
   boardPlinth.position.y = -0.19;
   scene.add(boardPlinth);
 
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: 0x997648,
-    roughness: 0.36,
-    metalness: 0.82,
-    emissive: 0x261406,
-    emissiveIntensity: 0.38,
+  const bronzeMaps = createRunicBronzeMaps();
+  const runicBronzeMat = new THREE.MeshStandardMaterial({
+    map: bronzeMaps.albedo,
+    bumpMap: bronzeMaps.bump,
+    bumpScale: 0.032,
+    roughnessMap: bronzeMaps.roughness,
+    roughness: 0.56,
+    metalness: 0.80,
+    emissive: 0x241305,
+    emissiveIntensity: 0.34,
   });
-  const trimGeo = createSquareOutlineGeometry(boardSpan * 0.5 + 0.14, boardSpan * 0.5 + 0.02);
-  const trimMesh = new THREE.Mesh(trimGeo, trimMat);
-  trimMesh.position.y = 0.008;
-  scene.add(trimMesh);
 
-  // Rank & file gilded border coordinates
+  const stripLen = boardSpan + 0.52;
+  const stripWidth = 0.26;
+  const runicStripGeo = new THREE.BoxGeometry(stripLen, 0.048, stripWidth);
+  const runicOffset = boardSpan * 0.5 + stripWidth * 0.5 + 0.01;
+  const runicBorders: Array<{ x: number; z: number; rotY: number }> = [
+    { x: 0, z: runicOffset, rotY: 0 },
+    { x: 0, z: -runicOffset, rotY: Math.PI },
+    { x: -runicOffset, z: 0, rotY: Math.PI / 2 },
+    { x: runicOffset, z: 0, rotY: -Math.PI / 2 },
+  ];
+  for (const rb of runicBorders) {
+    const bar = new THREE.Mesh(runicStripGeo, runicBronzeMat);
+    bar.position.set(rb.x, -0.014, rb.z);
+    bar.rotation.y = rb.rotY;
+    scene.add(bar);
+  }
+
+  // Corner forged bronze bosses where the 4 runic rails meet
+  const cornerBossGeo = new THREE.BoxGeometry(0.36, 0.072, 0.36);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const boss = new THREE.Mesh(cornerBossGeo, runicBronzeMat);
+      boss.position.set(sx * runicOffset, -0.006, sz * runicOffset);
+      scene.add(boss);
+    }
+  }
+
+  // Rank & file engraved serif border coordinates
   const fileTex = createLabelStripTexture(["A", "B", "C", "D", "E", "F", "G", "H"]);
   const fileMat = new THREE.MeshBasicMaterial({ map: fileTex, transparent: true, depthWrite: false });
-  const fileStrip = new THREE.Mesh(new THREE.PlaneGeometry(boardSpan, 0.42), fileMat);
+  const fileStrip = new THREE.Mesh(new THREE.PlaneGeometry(boardSpan, 0.40), fileMat);
   fileStrip.rotation.x = -Math.PI / 2;
-  fileStrip.position.set(0, 0.006, boardSpan * 0.5 + 0.35);
+  fileStrip.position.set(0, 0.012, boardSpan * 0.5 + 0.44);
   scene.add(fileStrip);
 
   const rankTex = createLabelStripTexture(["8", "7", "6", "5", "4", "3", "2", "1"]);
   const rankMat = new THREE.MeshBasicMaterial({ map: rankTex, transparent: true, depthWrite: false });
-  const rankStrip = new THREE.Mesh(new THREE.PlaneGeometry(boardSpan, 0.42), rankMat);
+  const rankStrip = new THREE.Mesh(new THREE.PlaneGeometry(boardSpan, 0.40), rankMat);
   rankStrip.rotation.x = -Math.PI / 2;
   rankStrip.rotation.z = Math.PI / 2;
-  rankStrip.position.set(-(boardSpan * 0.5 + 0.35), 0.006, 0);
+  rankStrip.position.set(-(boardSpan * 0.5 + 0.44), 0.012, 0);
   scene.add(rankStrip);
 
-  // 64 raycastable stone chess tiles sharing 2 materials & 1 geometry
-  const lightTex = createStoneTexture("#5b5247", "#26201a", 11);
-  const darkTex = createStoneTexture("#232632", "#0e1017", 29);
-  const lightMat = new THREE.MeshStandardMaterial({ map: lightTex, roughness: 0.78, metalness: 0.08 });
-  const darkMat = new THREE.MeshStandardMaterial({ map: darkTex, roughness: 0.82, metalness: 0.10 });
-  const tileGeo = new THREE.BoxGeometry(TILE_SIZE - 0.03, 0.18, TILE_SIZE - 0.03);
+  // 64 raycastable battle-scarred 512px PBR stone chess tiles (bump + roughness maps)
+  const lightMaps = createBattleScarredStoneMaps(true, 1103);
+  const darkMaps = createBattleScarredStoneMaps(false, 2909);
+  const lightMat = new THREE.MeshStandardMaterial({
+    map: lightMaps.albedo,
+    bumpMap: lightMaps.bump,
+    bumpScale: 0.036,
+    roughnessMap: lightMaps.roughness,
+    roughness: 0.86,
+    metalness: 0.08,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({
+    map: darkMaps.albedo,
+    bumpMap: darkMaps.bump,
+    bumpScale: 0.042,
+    roughnessMap: darkMaps.roughness,
+    roughness: 0.84,
+    metalness: 0.12,
+  });
+  const tileGeo = new THREE.BoxGeometry(TILE_SIZE - 0.032, 0.18, TILE_SIZE - 0.032);
 
   const tileMeshes: THREE.Mesh[] = [];
   for (let rank = 0; rank < 8; rank++) {
@@ -335,6 +688,9 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
       const tile = new THREE.Mesh(tileGeo, isLight ? lightMat : darkMat);
       const pos = squareToWorld(sq);
       tile.position.set(pos.x, -0.09, pos.z);
+      // Vary 90-degree tile rotation deterministically so battle cracks feel hand-laid & non-repetitive
+      const rotSteps = ((file * 7 + rank * 13) & 3);
+      tile.rotation.y = rotSteps * (Math.PI / 2);
       tile.userData.square = sq;
       scene.add(tile);
       tileMeshes.push(tile);
@@ -347,19 +703,16 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
 
   const frameGeo = createSquareOutlineGeometry(TILE_SIZE * 0.48, TILE_SIZE * 0.39);
 
-  // Friendly White selection
   const selectedMat = new THREE.MeshBasicMaterial({ color: 0xffbe5c, transparent: true, opacity: 0.92, depthWrite: false });
   const selectedMesh = new THREE.Mesh(frameGeo, selectedMat);
   selectedMesh.visible = false;
   highlightGroup.add(selectedMesh);
 
-  // Enemy Black inspection selection (cool abyssal blue)
   const enemySelectedMat = new THREE.MeshBasicMaterial({ color: 0x56c2ff, transparent: true, opacity: 0.92, depthWrite: false });
   const enemySelectedMesh = new THREE.Mesh(frameGeo, enemySelectedMat);
   enemySelectedMesh.visible = false;
   highlightGroup.add(enemySelectedMesh);
 
-  // Last move outline
   const lastMat = new THREE.MeshBasicMaterial({ color: 0xe6983e, transparent: true, opacity: 0.46, depthWrite: false });
   const lastFromMesh = new THREE.Mesh(frameGeo, lastMat);
   const lastToMesh = new THREE.Mesh(frameGeo, lastMat);
@@ -367,7 +720,6 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
   lastToMesh.visible = false;
   highlightGroup.add(lastFromMesh, lastToMesh);
 
-  // King in Check pulsing ring
   const checkMat = new THREE.MeshBasicMaterial({ color: 0xff3b3b, transparent: true, opacity: 0.92, depthWrite: false });
   const checkGeo = new THREE.RingGeometry(0.48, 0.74, 32);
   checkGeo.rotateX(-Math.PI / 2);
@@ -375,7 +727,6 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
   checkMesh.visible = false;
   highlightGroup.add(checkMesh);
 
-  // Quiet legal move dots (White)
   const quietDotGeo = new THREE.CircleGeometry(0.24, 20);
   quietDotGeo.rotateX(-Math.PI / 2);
   const quietDotMat = new THREE.MeshBasicMaterial({ color: 0xffb95a, transparent: true, opacity: 0.84, depthWrite: false });
@@ -387,7 +738,6 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     quietDots.push(m);
   }
 
-  // Capturable target rings (White attacking Black)
   const capRingGeo = new THREE.RingGeometry(0.52, 0.70, 28);
   capRingGeo.rotateX(-Math.PI / 2);
   const capRingMat = new THREE.MeshBasicMaterial({ color: 0xff5a3c, transparent: true, opacity: 0.92, depthWrite: false });
@@ -399,7 +749,6 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     capRings.push(m);
   }
 
-  // Enemy reach dots (empty squares inspected enemy can move to)
   const enemyDotMat = new THREE.MeshBasicMaterial({ color: 0x58b8ff, transparent: true, opacity: 0.72, depthWrite: false });
   const enemyDots: THREE.Mesh[] = [];
   for (let i = 0; i < 32; i++) {
@@ -409,7 +758,6 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     enemyDots.push(m);
   }
 
-  // Enemy threat rings (friendly White pieces threatened by inspected enemy)
   const enemyThreatMat = new THREE.MeshBasicMaterial({ color: 0xff4c78, transparent: true, opacity: 0.92, depthWrite: false });
   const enemyThreatRings: THREE.Mesh[] = [];
   for (let i = 0; i < 16; i++) {
@@ -419,7 +767,7 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     enemyThreatRings.push(m);
   }
 
-  // One-tap Enemy Danger Zone (all squares currently attacked by Black, rendered in a single pooled draw call)
+  // One-tap Enemy Danger Zone (all squares currently attacked by Black, single pooled draw call)
   const dangerTileGeo = new THREE.PlaneGeometry(TILE_SIZE - 0.08, TILE_SIZE - 0.08);
   dangerTileGeo.rotateX(-Math.PI / 2);
   const dangerTileTex = createDangerTileTexture();
@@ -463,7 +811,6 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     emissiveIntensity: 0.80,
   });
 
-  // Distinct plinth shapes per piece tier
   const kingTier1Geo = new THREE.CylinderGeometry(0.60, 0.65, 0.06, 8);
   const kingTier2Geo = new THREE.CylinderGeometry(0.49, 0.54, 0.05, 8);
   const kingRingGeo = new THREE.TorusGeometry(0.61, 0.032, 8, 8);
@@ -485,7 +832,6 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
   const pawnRingGeo = new THREE.TorusGeometry(0.44, 0.024, 8, 20);
   pawnRingGeo.rotateX(Math.PI / 2);
 
-  // Cached base-stamped emblem materials (12 total — zero duplicate textures)
   const emblemGeo = new THREE.PlaneGeometry(0.40, 0.40);
   const emblemMats = new Map<string, THREE.MeshBasicMaterial>();
   const getEmblemMat = (side: PieceSide, piece: PieceType) => {
@@ -508,7 +854,6 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
     const stone = isW ? whiteStoneMat : blackStoneMat;
     const trim = isW ? whiteTrimMat : blackTrimMat;
 
-    // Baked soft contact shadow right on the stone tile (2 triangles!)
     const sh = new THREE.Mesh(shadowQuadGeo, contactShadowMat);
     const shScale = piece === "p" ? 0.78 : piece === "k" || piece === "q" ? 1.06 : 0.96;
     sh.scale.setScalar(shScale);
@@ -536,7 +881,6 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
       g.add(t1, t2, ring);
       badgeRadius = 0.60;
     } else if (piece === "r") {
-      // Unmistakable Square Castle Plinth for Rooks!
       const slab = new THREE.Mesh(rookBaseGeo, stone);
       slab.position.y = 0.042;
       const rim = new THREE.Mesh(rookTrimGeo, trim);
@@ -559,14 +903,12 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
       badgeRadius = 0.56;
     }
 
-    // Crisp base-stamped chess emblem facing the player's camera (+Z in world space!)
-    // White pieces have root.rotation.y = PI (so local -Z faces player); Black pieces have rotation.y = 0 (local +Z faces player)
     const badge = new THREE.Mesh(emblemGeo, getEmblemMat(side, piece));
     const dirZ = isW ? -1 : 1;
     badge.position.set(0, 0.14, dirZ * badgeRadius);
     badge.rotation.order = "YXZ";
     badge.rotation.y = isW ? Math.PI : 0;
-    badge.rotation.x = -0.62; // tilted up toward the 3/4 & Top-Down board camera for effortless readability
+    badge.rotation.x = -0.62;
     g.add(badge);
 
     return g;
@@ -653,7 +995,8 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
       const disposedGeos = new Set<THREE.BufferGeometry>([
         floor.geometry,
         boardPlinth.geometry,
-        trimGeo,
+        runicStripGeo,
+        cornerBossGeo,
         fileStrip.geometry,
         rankStrip.geometry,
         tileGeo,
@@ -680,7 +1023,7 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
       const disposedMats = new Set<THREE.Material>([
         floorMat,
         plinthMat,
-        trimMat,
+        runicBronzeMat,
         fileMat,
         rankMat,
         lightMat,
@@ -704,8 +1047,15 @@ export function createBoardStage(canvas: HTMLCanvasElement): BoardStage {
         envTex,
         fileTex,
         rankTex,
-        lightTex,
-        darkTex,
+        lightMaps.albedo,
+        lightMaps.bump,
+        lightMaps.roughness,
+        darkMaps.albedo,
+        darkMaps.bump,
+        darkMaps.roughness,
+        bronzeMaps.albedo,
+        bronzeMaps.bump,
+        bronzeMaps.roughness,
         dangerTileTex,
         contactShadowTex,
       ]);

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { Chess, type Move, type PieceSymbol, type Square } from "chess.js";
 import { createBoardStage, getBaseTopY, squareToWorld, TILE_SIZE } from "./scene/BoardStage";
 import { createMobileBoardCamera, type CamPreset } from "./scene/MobileBoardCamera";
-import { createRigPool, type LoadedKing } from "./scene/CharacterRig";
+import { createRigPool, type GraphicsTier, type LoadedKing } from "./scene/CharacterRig";
 import { createCombatVFX } from "./scene/CombatVFX";
 import { createBoardBurstVFX } from "./scene/BoardBurstVFX";
 import { createArenaEnv } from "./scene/ArenaEnv";
@@ -36,6 +36,17 @@ function loadActionCamMode(): ActionCamMode {
     // Ignore storage errors
   }
   return "all";
+}
+
+const GRAPHICS_TIER_STORAGE_KEY = "souls_chess_graphics_tier";
+function loadGraphicsTier(): GraphicsTier {
+  try {
+    const v = window.localStorage.getItem(GRAPHICS_TIER_STORAGE_KEY);
+    if (v === "high" || v === "low") return v;
+  } catch {
+    // Ignore storage errors
+  }
+  return "high";
 }
 
 interface BoardPiece {
@@ -150,6 +161,7 @@ const valSfx = document.getElementById("valSfx")!;
 const rangeAmbience = document.getElementById("rangeAmbience") as HTMLInputElement;
 const valAmbience = document.getElementById("valAmbience")!;
 const btnHaptics = document.getElementById("btnHaptics") as HTMLButtonElement;
+const graphicsTierHint = document.getElementById("graphicsTierHint")!;
 const camModeHint = document.getElementById("camModeHint")!;
 const btnTestAudio = document.getElementById("btnTestAudio") as HTMLButtonElement;
 const btnCloseSettings = document.getElementById("btnCloseSettings") as HTMLButtonElement;
@@ -348,7 +360,9 @@ async function boot() {
   const burstVfx = createBoardBurstVFX();
   scene.add(vfxWhite.group, vfxBlack.group, burstVfx.group);
 
-  // Dual-LOD Asset Pool: startup loads ONLY tiny Board LODs (~1.3 MB) + animations and bakes 12 static meshes!
+  // 3-Tier PBR Asset Pool: default High PBR (~2.9 MB) or 1-tap Low Fast (~1.3 MB), baked once into 12 static meshes!
+  let graphicsTier: GraphicsTier = loadGraphicsTier();
+  let graphicsSwitching = false;
   const pool = createRigPool();
   const allSpecs: PieceSpec[] = [
     ...Object.values(PIECE_ROSTER.white),
@@ -356,11 +370,15 @@ async function boot() {
   ];
   const boardConfigs = allSpecs.map((s) => ({ ...s, baseOffsetY: getBaseTopY(s.piece) }));
 
-  await pool.preloadBoard(boardConfigs, (loaded, total, label) => {
-    const pct = Math.max(6, Math.round((loaded / Math.max(1, total)) * 100));
-    loaderText.textContent = `${label} (${loaded}/${total})`;
-    loaderFill.style.width = `${pct}%`;
-  });
+  await pool.preloadBoard(
+    boardConfigs,
+    (loaded, total, label) => {
+      const pct = Math.max(6, Math.round((loaded / Math.max(1, total)) * 100));
+      loaderText.textContent = `${label} (${loaded}/${total})`;
+      loaderFill.style.width = `${pct}%`;
+    },
+    graphicsTier,
+  );
 
   // Chess state (bypass auto-save restore when ?fen= debug param is explicitly provided)
   const chess = new Chess();
@@ -1966,6 +1984,47 @@ async function boot() {
     document.querySelectorAll<HTMLButtonElement>("[data-cam-mode]").forEach((b) => {
       b.setAttribute("aria-pressed", String(b.dataset.camMode === actionCamMode));
     });
+
+    graphicsTierHint.textContent = graphicsSwitching
+      ? "Switching board models…"
+      : graphicsTier === "high"
+        ? "Sculpted PBR (~2.9 MB)"
+        : "Fast Vertex LOD (~1.3 MB)";
+    document.querySelectorAll<HTMLButtonElement>("[data-graphics-tier]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.graphicsTier === graphicsTier));
+      b.disabled = graphicsSwitching;
+    });
+  };
+
+  const setGraphicsTier = async (tier: GraphicsTier, announce = true) => {
+    if (tier === graphicsTier || graphicsSwitching) return;
+    graphicsSwitching = true;
+    syncSettingsUI();
+    try {
+      await pool.ensureTierLoaded(boardConfigs, tier);
+      graphicsTier = tier;
+      pool.setGraphicsTier(tier);
+      try {
+        window.localStorage.setItem(GRAPHICS_TIER_STORAGE_KEY, tier);
+      } catch {
+        // Ignore storage errors
+      }
+      if (!activeAnim) {
+        syncAllPiecesFromChess();
+        if (hub?.getMode() === "showcase" && showcasePair) {
+          stageShowcaseChampion(showcasePair.side, showcasePair.piece);
+        }
+      }
+      if (announce) {
+        showToast(tier === "high" ? "High PBR Models Active" : "Low Fast Models Active");
+      }
+    } catch (err) {
+      console.error("[SoulsChess3D] Failed switching graphics tier", err);
+      showToast("Could not switch model tier");
+    } finally {
+      graphicsSwitching = false;
+      syncSettingsUI();
+    }
   };
 
   const setActionCamMode = (mode: ActionCamMode, announce = true) => {
@@ -2021,6 +2080,14 @@ async function boot() {
     sound.updateSettings({ haptics: !cur });
     syncSettingsUI();
     if (!cur) sound.playSelect();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-graphics-tier]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      sound.unlock();
+      sound.playSelect();
+      void setGraphicsTier(btn.dataset.graphicsTier as GraphicsTier, true);
+    });
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-cam-mode]").forEach((btn) => {
@@ -2268,6 +2335,9 @@ async function boot() {
       activeRigs: liveAnimatedRigs.size,
       pixelRatio: renderer.getPixelRatio(),
     }),
+    getGraphicsTier: () => graphicsTier,
+    setGraphicsTier: (tier: GraphicsTier) => setGraphicsTier(tier, false),
+    applyCameraPreset: (preset: CamPreset, instant = true) => applyCameraPreset(preset, instant),
     getArenaInfo: () => arena.getInfo(),
     tileSize: TILE_SIZE,
     dispose: disposeAll,

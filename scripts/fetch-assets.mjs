@@ -49,9 +49,11 @@ function syncDracoDecoders() {
 function hasCachedOptimizedAssets() {
   for (const ch of CHARACTER_ASSETS) {
     const hero = path.join(ROOT, `public/assets/opengame/${ch.key}.glb`);
-    const lod = path.join(ROOT, `public/assets/opengame/${ch.key}_lod.glb`);
+    const mid = path.join(ROOT, `public/assets/opengame/${ch.key}_mid.glb`);
+    const low = path.join(ROOT, `public/assets/opengame/${ch.key}_low.glb`);
     if (!fs.existsSync(hero) || fs.statSync(hero).size < 20000) return false;
-    if (!fs.existsSync(lod) || fs.statSync(lod).size < 10000) return false;
+    if (!fs.existsSync(mid) || fs.statSync(mid).size < 20000) return false;
+    if (!fs.existsSync(low) || fs.statSync(low).size < 10000) return false;
   }
   for (const anim of ANIMATION_ASSETS) {
     const p = path.join(ROOT, `public/assets/opengame/anims/${anim}.glb`);

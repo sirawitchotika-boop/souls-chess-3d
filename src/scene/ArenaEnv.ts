@@ -4,6 +4,12 @@ export interface ArenaEnvInfo {
   pillars: number;
   braziers: number;
   emberCount: number;
+  ashMoteCount: number;
+  fallenSwords: number;
+  banners: number;
+  candleClusters: number;
+  godRayPlanes: number;
+  roseWindowZ: number;
   mistLayers: number;
   minPillarClearance: number;
   minBrazierClearance: number;
@@ -38,6 +44,19 @@ interface EmberParticle {
   size: number;
 }
 
+interface AshMote {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  phase: number;
+  swirl: number;
+  size: number;
+  baseAlpha: number;
+}
+
 const BRAZIER_POSITIONS: ReadonlyArray<readonly [number, number]> = [
   [-9.15, -9.15],
   [9.15, -9.15],
@@ -59,8 +78,49 @@ const PILLAR_SPECS: ReadonlyArray<{
   { x: 11.4, z: 11.4, height: 3.6, hasArchRib: false, seed: 67 },
 ];
 
+const FALLEN_SWORD_SPECS: ReadonlyArray<{
+  x: number;
+  z: number;
+  rotY: number;
+  tiltX: number;
+  tiltZ: number;
+  scale: number;
+}> = [
+  { x: -10.5, z: -3.1, rotY: 0.52, tiltX: 0.24, tiltZ: -0.18, scale: 1.05 },
+  { x: 10.7, z: -2.6, rotY: -0.84, tiltX: -0.22, tiltZ: 0.16, scale: 0.96 },
+  { x: -10.9, z: 3.4, rotY: 1.25, tiltX: 0.18, tiltZ: 0.22, scale: 0.92 },
+  { x: 10.4, z: 3.9, rotY: -1.35, tiltX: -0.20, tiltZ: -0.14, scale: 1.08 },
+  { x: -6.4, z: -12.6, rotY: 0.32, tiltX: 0.28, tiltZ: 0.12, scale: 1.15 },
+  { x: 6.7, z: -12.4, rotY: -0.46, tiltX: 0.22, tiltZ: -0.24, scale: 1.04 },
+];
+
+const BANNER_SPECS: ReadonlyArray<{
+  x: number;
+  z: number;
+  side: "white" | "black";
+  rotY: number;
+  height: number;
+  phase: number;
+}> = [
+  { x: -11.9, z: -7.2, side: "black", rotY: 0.36, height: 5.4, phase: 0.4 },
+  { x: 11.9, z: -7.2, side: "black", rotY: -0.36, height: 5.4, phase: 1.9 },
+  { x: -11.9, z: 6.8, side: "white", rotY: 0.42, height: 4.5, phase: 3.1 },
+  { x: 11.9, z: 6.8, side: "white", rotY: -0.42, height: 4.5, phase: 4.7 },
+];
+
+const CANDLE_CLUSTER_POSITIONS: ReadonlyArray<readonly [number, number, number]> = [
+  [-8.05, -0.07, -8.35],
+  [8.05, -0.07, -8.35],
+  [-8.35, -0.07, 8.05],
+  [8.35, -0.07, 8.05],
+  [-5.75, -0.07, -10.85],
+  [5.75, -0.07, -10.85],
+];
+
+const ROSE_WINDOW_Z = -17.5;
 const EMBERS_PER_BRAZIER = 22;
 const TOTAL_EMBERS = BRAZIER_POSITIONS.length * EMBERS_PER_BRAZIER;
+const TOTAL_ASH_MOTES = 120;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -103,20 +163,18 @@ function createObsidianTexture(baseHex: string, veinHex: string, seed: number): 
     ctx.fillStyle = baseHex;
     ctx.fillRect(0, 0, 256, 256);
 
-    // Subtle weathered stone mottling
     for (let i = 0; i < 190; i++) {
       const x = rnd() * 256;
       const y = rnd() * 256;
       const r = 6 + rnd() * 28;
       const g = ctx.createRadialGradient(x, y, 0, x, y, r);
       const lighter = rnd() > 0.48;
-      g.addColorStop(0, lighter ? "rgba(218, 210, 198, 0.048)" : "rgba(0, 0, 0, 0.14)");
+      g.addColorStop(0, lighter ? "rgba(218, 210, 198, 0.052)" : "rgba(0, 0, 0, 0.16)");
       g.addColorStop(1, "rgba(0, 0, 0, 0)");
       ctx.fillStyle = g;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
     }
 
-    // Carved ashlar mortar seams
     ctx.strokeStyle = veinHex;
     ctx.lineWidth = 1.6;
     for (let row = 0; row < 4; row++) {
@@ -136,9 +194,8 @@ function createObsidianTexture(baseHex: string, veinHex: string, seed: number): 
       }
     }
 
-    // Fine fracture cracks
-    ctx.strokeStyle = "rgba(8, 7, 12, 0.55)";
-    for (let c = 0; c < 8; c++) {
+    ctx.strokeStyle = "rgba(8, 7, 12, 0.58)";
+    for (let c = 0; c < 10; c++) {
       let x = rnd() * 256;
       let y = rnd() * 256;
       ctx.beginPath();
@@ -160,6 +217,299 @@ function createObsidianTexture(baseHex: string, veinHex: string, seed: number): 
   tex.repeat.set(3, 3);
   tex.anisotropy = 2;
   return tex;
+}
+
+/**
+ * Procedural 512x512 shattered gothic stained-glass rose window behind Rank 8:
+ * radial stone/lead wheel tracery, jewel-toned moonlit shards, and jagged broken panes.
+ */
+function createShatteredRoseWindowTexture(): THREE.CanvasTexture {
+  const S = 512;
+  const cx = S * 0.5;
+  const cy = S * 0.5;
+  const R = 236;
+  const canvas = document.createElement("canvas");
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, S, S);
+
+  // Outer carved stone ring
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, 0, Math.PI * 2);
+  ctx.fillStyle = "#16141d";
+  ctx.fill();
+
+  // 12 stained-glass gothic petals (several shattered/missing for ruined look)
+  const shattered = new Set([1, 4, 5, 9]);
+  const palette = ["#2d558f", "#6a3a7a", "#9c5e28", "#234a78", "#7d262c", "#3a6ea8"];
+  for (let i = 0; i < 12; i++) {
+    const a0 = (i / 12) * Math.PI * 2;
+    const a1 = ((i + 1) / 12) * Math.PI * 2;
+    const mid = (a0 + a1) * 0.5;
+
+    if (shattered.has(i)) {
+      // Jagged glass shards clinging to outer rim with empty dark night hole in center
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a0) * 64, cy + Math.sin(a0) * 64);
+      ctx.lineTo(cx + Math.cos(mid) * 102, cy + Math.sin(mid) * 102);
+      ctx.lineTo(cx + Math.cos(a1) * 64, cy + Math.sin(a1) * 64);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(86, 134, 210, 0.42)";
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, R - 18, a0 + 0.04, a1 - 0.04);
+      ctx.lineTo(cx + Math.cos(a1 - 0.08) * (R - 58), cy + Math.sin(a1 - 0.08) * (R - 58));
+      ctx.lineTo(cx + Math.cos(mid) * (R - 36), cy + Math.sin(mid) * (R - 36));
+      ctx.lineTo(cx + Math.cos(a0 + 0.08) * (R - 64), cy + Math.sin(a0 + 0.08) * (R - 64));
+      ctx.closePath();
+      ctx.fillStyle = palette[i % palette.length];
+      ctx.globalAlpha = 0.65;
+      ctx.fill();
+      ctx.restore();
+      continue;
+    }
+
+    const grad = ctx.createRadialGradient(cx, cy, 24, cx, cy, R - 14);
+    grad.addColorStop(0, "#d8e9ff");
+    grad.addColorStop(0.28, palette[i % palette.length]);
+    grad.addColorStop(0.84, palette[(i + 2) % palette.length]);
+    grad.addColorStop(1, "#161826");
+
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, R - 16, a0 + 0.02, a1 - 0.02);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // Inner gothic lancet highlight
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(mid) * 145, cy + Math.sin(mid) * 145, 22, 0, Math.PI * 2);
+    ctx.fillStyle = i % 2 === 0 ? "rgba(182, 220, 255, 0.45)" : "rgba(255, 194, 112, 0.36)";
+    ctx.fill();
+  }
+
+  // Central moonlit oculus
+  const coreG = ctx.createRadialGradient(cx, cy, 6, cx, cy, 58);
+  coreG.addColorStop(0, "#e6f2ff");
+  coreG.addColorStop(0.5, "#6a98dc");
+  coreG.addColorStop(1, "#1b243b");
+  ctx.beginPath();
+  ctx.arc(cx, cy, 58, 0, Math.PI * 2);
+  ctx.fillStyle = coreG;
+  ctx.fill();
+
+  // Heavy lead/stone tracery spokes & concentric rings
+  ctx.strokeStyle = "#110f17";
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R - 8, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 178, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 60, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.lineWidth = 6;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * 58, cy + Math.sin(a) * 58);
+    ctx.lineTo(cx + Math.cos(a) * (R - 10), cy + Math.sin(a) * (R - 10));
+    ctx.stroke();
+  }
+
+  // Punch transparent night-sky openings inside shattered panes
+  ctx.globalCompositeOperation = "destination-out";
+  for (const idx of shattered) {
+    const mid = ((idx + 0.5) / 12) * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(mid) * 136, cy + Math.sin(mid) * 136, 30, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalCompositeOperation = "source-over";
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Procedural tattered heraldic banner texture (Ashen Order gold/crimson vs Abyssal Legion cobalt/slate).
+ */
+function createBannerTexture(side: "white" | "black"): THREE.CanvasTexture {
+  const W = 256;
+  const H = 512;
+  const rnd = mulberry32(side === "white" ? 4111 : 8221);
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+  ctx.clearRect(0, 0, W, H);
+
+  // Tattered cloth silhouette
+  ctx.beginPath();
+  ctx.moveTo(18, 0);
+  ctx.lineTo(W - 18, 0);
+  ctx.lineTo(W - 14, H * 0.72);
+  ctx.lineTo(W - 36, H * 0.88);
+  ctx.lineTo(W - 62, H * 0.74);
+  ctx.lineTo(W * 0.56, H * 0.96);
+  ctx.lineTo(W * 0.44, H * 0.79);
+  ctx.lineTo(54, H * 0.92);
+  ctx.lineTo(30, H * 0.75);
+  ctx.lineTo(16, H * 0.82);
+  ctx.closePath();
+
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  if (side === "white") {
+    grad.addColorStop(0, "#4c1b14");
+    grad.addColorStop(0.55, "#3a1511");
+    grad.addColorStop(1, "#1e0c0a");
+  } else {
+    grad.addColorStop(0, "#12233d");
+    grad.addColorStop(0.55, "#0d192c");
+    grad.addColorStop(1, "#080d17");
+  }
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  ctx.save();
+  ctx.clip();
+
+  // Weathered cloth grime & scorched streaks
+  for (let i = 0; i < 65; i++) {
+    const x = rnd() * W;
+    const y = rnd() * H;
+    const r = 12 + rnd() * 34;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, rnd() > 0.5 ? "rgba(0,0,0,0.22)" : "rgba(255,240,210,0.06)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+
+  // Side gold / silver trim stripes
+  ctx.fillStyle = side === "white" ? "rgba(218, 164, 78, 0.72)" : "rgba(110, 174, 232, 0.68)";
+  ctx.fillRect(28, 0, 7, H);
+  ctx.fillRect(W - 35, 0, 7, H);
+
+  // Heraldic crest sigil (Ashen Solar Crown vs Abyssal Eclipse)
+  ctx.strokeStyle = side === "white" ? "rgba(242, 194, 108, 0.85)" : "rgba(128, 198, 255, 0.82)";
+  ctx.lineWidth = 6;
+  const cx = W * 0.5;
+  const cy = H * 0.36;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 46, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.beginPath();
+  if (side === "white") {
+    // Sunburst diamond & spear
+    ctx.moveTo(cx, cy - 72);
+    ctx.lineTo(cx, cy + 72);
+    ctx.moveTo(cx - 32, cy);
+    ctx.lineTo(cx, cy - 32);
+    ctx.lineTo(cx + 32, cy);
+    ctx.lineTo(cx, cy + 32);
+    ctx.closePath();
+  } else {
+    // Abyssal crescent & inverted spire
+    ctx.arc(cx + 12, cy, 34, 0.6, Math.PI * 2 - 0.6);
+    ctx.moveTo(cx, cy - 68);
+    ctx.lineTo(cx, cy + 76);
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createBannerMaterial(tex: THREE.Texture, phase: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    alphaTest: 0.35,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uMap: { value: tex },
+      uTime: { value: 0 },
+      uPhase: { value: phase },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying float vShade;
+      uniform float uTime;
+      uniform float uPhase;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        float hang = 1.0 - uv.y;
+        float wave = sin(uTime * 2.1 + uPhase + hang * 4.2 + p.x * 1.4) * 0.14 * hang * hang;
+        float flutter = cos(uTime * 3.8 + uPhase * 1.3 + hang * 7.5) * 0.045 * hang;
+        p.z += wave + flutter;
+        p.x += sin(uTime * 1.5 + uPhase + hang * 2.4) * 0.03 * hang;
+        vShade = 0.78 + 0.22 * (0.5 + 0.5 * cos(uTime * 2.1 + uPhase + hang * 4.2));
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying float vShade;
+      uniform sampler2D uMap;
+      void main() {
+        vec4 texel = texture2D(uMap, vUv);
+        if (texel.a < 0.35) discard;
+        gl_FragColor = vec4(texel.rgb * vShade, texel.a);
+      }
+    `,
+  });
+}
+
+function createGodRayMaterial(phase: number): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0 },
+      uPhase: { value: phase },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      uniform float uTime;
+      uniform float uPhase;
+      void main() {
+        float x = abs(vUv.x * 2.0 - 1.0);
+        float beam = pow(max(0.0, 1.0 - x), 2.1);
+        float topFade = smoothstep(1.0, 0.78, vUv.y);
+        float bottomFade = smoothstep(0.0, 0.55, vUv.y);
+        float shimmer = 0.86 + 0.14 * sin(uTime * 0.65 + uPhase + vUv.y * 3.0);
+        float alpha = beam * topFade * bottomFade * 0.135 * shimmer;
+        if (alpha <= 0.002) discard;
+        vec3 col = mix(vec3(0.46, 0.64, 0.94), vec3(0.76, 0.86, 1.0), vUv.y * 0.6);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
 }
 
 function createFlameMaterial(phase: number): THREE.ShaderMaterial {
@@ -285,7 +635,6 @@ function createMistMaterial(opacity: number, tintHex: string, driftSpeed: number
         vec2 p = vUv * 2.0 - 1.0;
         float sqDist = max(abs(p.x), abs(p.y));
         float rad = length(p);
-        // Keep the entire 8x8 board & coordinate border strictly clear (0 alpha inside +/-7.5m).
         float innerClear = smoothstep(0.32, 0.49, sqDist);
         float outerFade = 1.0 - smoothstep(0.68, 1.0, max(rad, sqDist));
         float mask = innerClear * outerFade;
@@ -342,12 +691,51 @@ function createEmberMaterial(): THREE.ShaderMaterial {
   });
 }
 
+function createAshMoteMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uViewportHeight: { value: 780.0 },
+    },
+    vertexShader: `
+      attribute float aSize;
+      attribute float aAlpha;
+      varying float vAlpha;
+      uniform float uViewportHeight;
+      void main() {
+        vAlpha = aAlpha;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        float dist = max(1.0, -mv.z);
+        gl_PointSize = clamp((aSize * uViewportHeight) / dist, 1.0, 9.5);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      varying float vAlpha;
+      void main() {
+        if (vAlpha <= 0.005) discard;
+        vec2 d = gl_PointCoord - vec2(0.5);
+        float r = length(d) * 2.0;
+        if (r >= 1.0) discard;
+        float soft = pow(max(1.0 - r, 0.0), 1.6);
+        gl_FragColor = vec4(0.78, 0.75, 0.72, soft * vAlpha);
+      }
+    `,
+  });
+}
+
 /**
- * Gothic Cathedral Ruins sanctuary arena around the 8x8 Souls Chess board:
- * - 3-tier stepped obsidian sanctuary dais with aged bronze trim
- * - 4 weathered gothic corner ruins/pillars positioned safely outside the ±7.4 pan area
- * - 4 flickering iron corner braziers with warm firelight & GPU-pooled rising embers (zero per-frame allocations)
- * - 2 subtle low-lying cathedral floor mist planes masked away from the playable board tiles
+ * Gritty Ruined Cathedral Sanctuary around the 8x8 Souls Chess board:
+ * - 3-tier stepped obsidian sanctuary dais with tarnished bronze trim
+ * - Towering ruined gothic nave arches & shattered stained-glass rose window behind Rank 8 (z = -17.5)
+ *   with 3 subtle moonlit volumetric god-ray planes (6 tris)
+ * - 4 weathered gothic corner ruins/pillars + scattered masonry rubble
+ * - 6 fallen rusted greatswords planted into outer flagstones
+ * - 4 tattered wind-sway Ashen/Abyssal heraldic banners
+ * - 6 melted cathedral wax candle clusters
+ * - 4 flickering iron corner braziers with GPU-pooled rising embers
+ * - 120 GPU-pooled drifting ash motes + 2 subtle floor mist layers
  */
 export function createArenaEnv(): ArenaEnv {
   const group = new THREE.Group();
@@ -377,15 +765,15 @@ export function createArenaEnv(): ArenaEnv {
   const daisMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: obsidianTex,
-      roughness: 0.74,
+      roughness: 0.76,
       metalness: 0.22,
     }),
   );
   const daisTrimMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x7c5e3a,
-      roughness: 0.40,
-      metalness: 0.80,
+      roughness: 0.42,
+      metalness: 0.78,
       emissive: 0x1e0e04,
       emissiveIntensity: 0.26,
     }),
@@ -393,14 +781,14 @@ export function createArenaEnv(): ArenaEnv {
   const pillarMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: pillarStoneTex,
-      roughness: 0.86,
+      roughness: 0.88,
       metalness: 0.08,
     }),
   );
   const pillarDarkMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x1e1b24,
-      roughness: 0.90,
+      roughness: 0.92,
       metalness: 0.12,
     }),
   );
@@ -409,6 +797,34 @@ export function createArenaEnv(): ArenaEnv {
       color: 0x2a272e,
       roughness: 0.56,
       metalness: 0.78,
+    }),
+  );
+  const rustedSteelMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x52453e,
+      roughness: 0.72,
+      metalness: 0.76,
+    }),
+  );
+  const gripLeatherMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x231915,
+      roughness: 0.90,
+      metalness: 0.10,
+    }),
+  );
+  const waxMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd9ccb2,
+      roughness: 0.84,
+      metalness: 0.02,
+      emissive: 0x3b220a,
+      emissiveIntensity: 0.18,
+    }),
+  );
+  const candleFlameMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xffd27a,
     }),
   );
 
@@ -429,7 +845,7 @@ export function createArenaEnv(): ArenaEnv {
     group.add(trim);
   }
 
-  // Low outer corner bastions & subtle crumbled gothic edge curbs (safely outside ±10.7)
+  // Low outer gothic edge curbs (outside ±10.7)
   const curbGeo = trackGeo(new THREE.BoxGeometry(3.6, 0.44, 0.52));
   const curbCapGeo = trackGeo(new THREE.BoxGeometry(3.85, 0.10, 0.64));
   const curbCoords: ReadonlyArray<{ x: number; z: number; rotY: number }> = [
@@ -464,7 +880,6 @@ export function createArenaEnv(): ArenaEnv {
     const pGroup = new THREE.Group();
     pGroup.position.set(spec.x, -0.34, spec.z);
 
-    // Base plinth + beveled octagonal collar
     const plinth = new THREE.Mesh(plinthGeo, pillarDarkMat);
     plinth.position.y = 0.29;
     pGroup.add(plinth);
@@ -474,7 +889,6 @@ export function createArenaEnv(): ArenaEnv {
     collar.rotation.y = Math.PI / 8;
     pGroup.add(collar);
 
-    // Main clustered gothic shaft
     const shaftH = spec.height;
     const shaft = new THREE.Mesh(shaftGeo, pillarMat);
     shaft.scale.set(1, shaftH, 1);
@@ -482,7 +896,6 @@ export function createArenaEnv(): ArenaEnv {
     shaft.rotation.y = Math.PI / 8;
     pGroup.add(shaft);
 
-    // 4 engaged gothic colonnettes around shaft
     for (let i = 0; i < 4; i++) {
       const ang = (i * Math.PI) / 2 + Math.PI / 4;
       const colH = shaftH * (0.72 + rnd() * 0.28);
@@ -492,7 +905,6 @@ export function createArenaEnv(): ArenaEnv {
       pGroup.add(col);
     }
 
-    // Broken jagged top stones / weathered gothic crown
     const topY = 0.98 + shaftH;
     for (let s = 0; s < 3; s++) {
       const shard = new THREE.Mesh(capShardGeo, pillarMat);
@@ -507,7 +919,6 @@ export function createArenaEnv(): ArenaEnv {
       pGroup.add(shard);
     }
 
-    // Tall rear ruins get ruined arch springers curving outward/sideways (never toward board center)
     if (spec.hasArchRib) {
       const dirX = spec.x < 0 ? 1 : -1;
       const rib = new THREE.Mesh(ribGeo, pillarDarkMat);
@@ -523,7 +934,6 @@ export function createArenaEnv(): ArenaEnv {
       pGroup.add(rib2);
     }
 
-    // Fallen rubble slabs around pillar base (pushed away from inner dais corner)
     for (let r = 0; r < 3; r++) {
       const rubble = new THREE.Mesh(rubbleGeo, r % 2 === 0 ? pillarMat : pillarDarkMat);
       const outAng = Math.atan2(spec.z, spec.x) + (rnd() - 0.5) * 2.2;
@@ -537,7 +947,227 @@ export function createArenaEnv(): ArenaEnv {
     group.add(pGroup);
   }
 
-  // === 3. Four Flickering Iron Corner Braziers ===
+  // === 3. Towering Ruined Gothic Arches & Shattered Stained-Glass Rose Window Behind Rank 8 (z = -17.5) ===
+  const naveGroup = new THREE.Group();
+  naveGroup.name = "ruined_cathedral_nave_wall";
+  naveGroup.position.set(0, -0.34, ROSE_WINDOW_Z);
+
+  const navePierGeo = trackGeo(new THREE.BoxGeometry(1.75, 1.0, 1.85));
+  const naveWallLowGeo = trackGeo(new THREE.BoxGeometry(22.5, 4.4, 1.15));
+  const naveLintelGeo = trackGeo(new THREE.BoxGeometry(4.8, 1.1, 1.25));
+  const archSegmentGeo = trackGeo(new THREE.BoxGeometry(1.55, 0.85, 1.28));
+
+  // Ruined lower sanctuary back wall below the rose window
+  const backWallLow = new THREE.Mesh(naveWallLowGeo, pillarDarkMat);
+  backWallLow.position.set(0, 1.9, 0);
+  naveGroup.add(backWallLow);
+
+  // 4 towering cathedral nave piers framing the central rose bay and broken side lancets
+  const navePierSpecs = [
+    { x: -10.8, h: 10.2 },
+    { x: -4.85, h: 12.6 },
+    { x: 4.85, h: 12.2 },
+    { x: 10.8, h: 9.6 },
+  ];
+  for (const np of navePierSpecs) {
+    const pier = new THREE.Mesh(navePierGeo, pillarMat);
+    pier.scale.set(1, np.h, 1);
+    pier.position.set(np.x, np.h * 0.5, 0);
+    naveGroup.add(pier);
+
+    // Jagged crumbled crown stones atop each ruined nave pier
+    const crown = new THREE.Mesh(capShardGeo, pillarDarkMat);
+    crown.position.set(np.x, np.h + 0.3, 0);
+    crown.scale.set(1.3, 1.1, 1.2);
+    crown.rotation.z = np.x < 0 ? 0.14 : -0.18;
+    naveGroup.add(crown);
+  }
+
+  // Pointed gothic arch ribs crowning the central rose window
+  const archPoints: ReadonlyArray<{ x: number; y: number; rotZ: number }> = [
+    { x: -4.1, y: 10.6, rotZ: 0.92 },
+    { x: -2.9, y: 11.9, rotZ: 0.62 },
+    { x: -1.4, y: 12.8, rotZ: 0.30 },
+    { x: 0.0, y: 13.1, rotZ: 0.02 },
+    { x: 1.5, y: 12.7, rotZ: -0.32 },
+    { x: 3.1, y: 11.6, rotZ: -0.68 },
+    { x: 4.1, y: 10.4, rotZ: -0.94 },
+  ];
+  for (const ap of archPoints) {
+    const seg = new THREE.Mesh(archSegmentGeo, pillarMat);
+    seg.position.set(ap.x, ap.y, 0.12);
+    seg.rotation.z = ap.rotZ;
+    naveGroup.add(seg);
+  }
+
+  // Broken side arch springers on left & right bays
+  const leftArch = new THREE.Mesh(naveLintelGeo, pillarDarkMat);
+  leftArch.position.set(-7.9, 8.6, 0);
+  leftArch.rotation.z = 0.24;
+  naveGroup.add(leftArch);
+
+  const rightArch = new THREE.Mesh(naveLintelGeo, pillarDarkMat);
+  rightArch.position.set(7.8, 8.1, 0);
+  rightArch.rotation.z = -0.28;
+  naveGroup.add(rightArch);
+
+  // Shattered stained-glass rose window centered cleanly below the top HUD in default Board view
+  const roseTex = trackTex(createShatteredRoseWindowTexture());
+  const roseMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: roseTex,
+      emissiveMap: roseTex,
+      emissive: 0x8bb6f8,
+      emissiveIntensity: 0.95,
+      transparent: true,
+      alphaTest: 0.15,
+      roughness: 0.32,
+      metalness: 0.15,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const roseWindow = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(6.8, 6.8)), roseMat);
+  roseWindow.position.set(0, 7.9, 0.08);
+  naveGroup.add(roseWindow);
+
+  // 3 subtle moonlit volumetric god-ray planes (3 x 2 = 6 tris total!) slanting from the rose window
+  const godRayGeo = trackGeo(new THREE.PlaneGeometry(3.4, 14.2, 1, 1));
+  const godRayMats: THREE.ShaderMaterial[] = [];
+  const godRayConfigs: ReadonlyArray<{ x: number; rotY: number; rotZ: number; phase: number }> = [
+    { x: -2.0, rotY: 0.18, rotZ: -0.14, phase: 0.0 },
+    { x: 0.0, rotY: 0.0, rotZ: 0.0, phase: 2.1 },
+    { x: 2.0, rotY: -0.18, rotZ: 0.14, phase: 4.2 },
+  ];
+  for (const cfg of godRayConfigs) {
+    const mat = trackMat(createGodRayMaterial(cfg.phase));
+    godRayMats.push(mat);
+    const ray = new THREE.Mesh(godRayGeo, mat);
+    ray.position.set(cfg.x, 4.5, 3.6);
+    ray.rotation.order = "YXZ";
+    ray.rotation.y = cfg.rotY;
+    ray.rotation.x = 0.56;
+    ray.rotation.z = cfg.rotZ;
+    naveGroup.add(ray);
+  }
+
+  group.add(naveGroup);
+
+  // === 4. Six Fallen Rusted Greatswords Planted in Outer Flagstones ===
+  const swordBladeGeo = trackGeo(new THREE.BoxGeometry(0.11, 1.82, 0.026));
+  const swordGuardGeo = trackGeo(new THREE.BoxGeometry(0.56, 0.065, 0.068));
+  const swordGripGeo = trackGeo(new THREE.CylinderGeometry(0.032, 0.036, 0.42, 6));
+  const swordPommelGeo = trackGeo(new THREE.OctahedronGeometry(0.065, 0));
+
+  for (const sw of FALLEN_SWORD_SPECS) {
+    const sg = new THREE.Group();
+    sg.position.set(sw.x, -0.34, sw.z);
+    sg.rotation.order = "YXZ";
+    sg.rotation.y = sw.rotY;
+    sg.rotation.x = sw.tiltX;
+    sg.rotation.z = sw.tiltZ;
+    sg.scale.setScalar(sw.scale);
+
+    // Blade driven ~0.4m into stone flagstones, hilt rising heroically above
+    const blade = new THREE.Mesh(swordBladeGeo, rustedSteelMat);
+    blade.position.y = 0.62;
+    const guard = new THREE.Mesh(swordGuardGeo, ironMat);
+    guard.position.y = 1.52;
+    const grip = new THREE.Mesh(swordGripGeo, gripLeatherMat);
+    grip.position.y = 1.76;
+    const pommel = new THREE.Mesh(swordPommelGeo, rustedSteelMat);
+    pommel.position.y = 2.00;
+
+    sg.add(blade, guard, grip, pommel);
+    group.add(sg);
+  }
+
+  // === 5. Scattered Masonry Rubble on Outer Flagstones ===
+  const rubbleRnd = mulberry32(6047);
+  const rubbleRingCount = 16;
+  const rubbleDrumGeo = trackGeo(new THREE.CylinderGeometry(0.46, 0.50, 0.64, 7));
+  for (let i = 0; i < rubbleRingCount; i++) {
+    const ang = (i / rubbleRingCount) * Math.PI * 2 + (rubbleRnd() - 0.5) * 0.25;
+    const dist = 12.2 + rubbleRnd() * 3.8;
+    const rx = Math.cos(ang) * dist;
+    const rz = Math.sin(ang) * dist;
+    const useDrum = i % 4 === 0;
+    const piece = new THREE.Mesh(useDrum ? rubbleDrumGeo : rubbleGeo, i % 2 === 0 ? pillarMat : pillarDarkMat);
+    piece.position.set(rx, -0.22 + rubbleRnd() * 0.14, rz);
+    piece.rotation.set(
+      useDrum ? Math.PI * 0.44 + (rubbleRnd() - 0.5) * 0.2 : (rubbleRnd() - 0.5) * 0.28,
+      rubbleRnd() * Math.PI * 2,
+      (rubbleRnd() - 0.5) * 0.24,
+    );
+    const sc = 0.65 + rubbleRnd() * 0.85;
+    piece.scale.set(sc, 0.7 + rubbleRnd() * 0.7, sc);
+    group.add(piece);
+  }
+
+  // === 6. Four Tattered Wind-Sway Ashen & Abyssal Banners ===
+  const whiteBannerTex = trackTex(createBannerTexture("white"));
+  const blackBannerTex = trackTex(createBannerTexture("black"));
+  const bannerPoleGeo = trackGeo(new THREE.CylinderGeometry(0.055, 0.072, 1.0, 6));
+  const bannerCrossbarGeo = trackGeo(new THREE.CylinderGeometry(0.038, 0.038, 1.56, 6));
+  bannerCrossbarGeo.rotateZ(Math.PI / 2);
+  const bannerClothGeo = trackGeo(new THREE.PlaneGeometry(1.38, 3.2, 4, 12));
+  bannerClothGeo.translate(0, -1.6, 0);
+
+  const bannerMats: THREE.ShaderMaterial[] = [];
+  for (const bs of BANNER_SPECS) {
+    const bGroup = new THREE.Group();
+    bGroup.position.set(bs.x, -0.34, bs.z);
+    bGroup.rotation.y = bs.rotY;
+
+    const pole = new THREE.Mesh(bannerPoleGeo, ironMat);
+    pole.scale.set(1, bs.height, 1);
+    pole.position.y = bs.height * 0.5;
+    bGroup.add(pole);
+
+    const crossbar = new THREE.Mesh(bannerCrossbarGeo, ironMat);
+    crossbar.position.y = bs.height - 0.22;
+    bGroup.add(crossbar);
+
+    const mat = trackMat(createBannerMaterial(bs.side === "white" ? whiteBannerTex : blackBannerTex, bs.phase));
+    bannerMats.push(mat);
+    const cloth = new THREE.Mesh(bannerClothGeo, mat);
+    cloth.position.set(0, bs.height - 0.24, 0.04);
+    bGroup.add(cloth);
+
+    group.add(bGroup);
+  }
+
+  // === 7. Cathedral Wax Candle Clusters ===
+  const candleBodyGeo = trackGeo(new THREE.CylinderGeometry(0.052, 0.062, 1.0, 6));
+  const candleTipGeo = trackGeo(new THREE.ConeGeometry(0.034, 0.11, 5));
+  const candleRnd = mulberry32(3319);
+  const candleFlameMeshes: Array<{ mesh: THREE.Mesh; phase: number; baseY: number }> = [];
+
+  for (let ci = 0; ci < CANDLE_CLUSTER_POSITIONS.length; ci++) {
+    const [cx, cy, cz] = CANDLE_CLUSTER_POSITIONS[ci];
+    const cGroup = new THREE.Group();
+    cGroup.position.set(cx, cy, cz);
+    const count = 4;
+    for (let k = 0; k < count; k++) {
+      const ang = (k / count) * Math.PI * 2 + candleRnd() * 0.5;
+      const rad = 0.06 + candleRnd() * 0.20;
+      const h = 0.22 + candleRnd() * 0.34;
+      const lx = Math.cos(ang) * rad;
+      const lz = Math.sin(ang) * rad;
+
+      const body = new THREE.Mesh(candleBodyGeo, waxMat);
+      body.scale.set(1, h, 1);
+      body.position.set(lx, h * 0.5, lz);
+      cGroup.add(body);
+
+      const flame = new THREE.Mesh(candleTipGeo, candleFlameMat);
+      flame.position.set(lx, h + 0.065, lz);
+      cGroup.add(flame);
+      candleFlameMeshes.push({ mesh: flame, phase: ci * 1.9 + k * 2.3, baseY: h + 0.065 });
+    }
+    group.add(cGroup);
+  }
+
+  // === 8. Four Flickering Iron Corner Braziers ===
   const brazierPadGeo = trackGeo(new THREE.BoxGeometry(1.55, 0.22, 1.55));
   const tripodLegGeo = trackGeo(new THREE.BoxGeometry(0.10, 1.05, 0.10));
   const braceRingGeo = trackGeo(new THREE.TorusGeometry(0.32, 0.032, 6, 12));
@@ -557,7 +1187,6 @@ export function createArenaEnv(): ArenaEnv {
     pad.position.y = 0.11;
     bGroup.add(pad);
 
-    // 3 forged iron tripod legs
     for (let l = 0; l < 3; l++) {
       const ang = (l / 3) * Math.PI * 2 + Math.PI / 6;
       const leg = new THREE.Mesh(tripodLegGeo, ironMat);
@@ -589,7 +1218,6 @@ export function createArenaEnv(): ArenaEnv {
     coals.position.y = 1.32;
     bGroup.add(coals);
 
-    // Crossed billboard-feel shader flame planes (reads cleanly from any yaw/tilt)
     const flameMat = trackMat(createFlameMaterial(phase));
     for (let f = 0; f < 3; f++) {
       const flame = new THREE.Mesh(flameQuadGeo, flameMat);
@@ -598,7 +1226,6 @@ export function createArenaEnv(): ArenaEnv {
       bGroup.add(flame);
     }
 
-    // Warm local bonfire PointLight touching the obsidian dais & pillars
     const light = new THREE.PointLight(0xff8e36, 12.5, 15.5, 1.85);
     light.position.set(0, 1.92, 0);
     bGroup.add(light);
@@ -615,7 +1242,7 @@ export function createArenaEnv(): ArenaEnv {
     });
   });
 
-  // === 4. GPU-Pooled Rising Brazier Embers (Single Points draw call, zero per-frame allocations) ===
+  // === 9. GPU-Pooled Rising Brazier Embers (Single Points draw call) ===
   const emberPositions = new Float32Array(TOTAL_EMBERS * 3);
   const emberSizes = new Float32Array(TOTAL_EMBERS);
   const emberAlphas = new Float32Array(TOTAL_EMBERS);
@@ -657,7 +1284,39 @@ export function createArenaEnv(): ArenaEnv {
   emberPoints.frustumCulled = false;
   group.add(emberPoints);
 
-  // === 5. Subtle Low-Lying Cathedral Floor Mist (Masked out of the 8x8 board) ===
+  // === 10. 120 GPU-Pooled Drifting Cathedral Ash Motes (Single Points draw call) ===
+  const ashPositions = new Float32Array(TOTAL_ASH_MOTES * 3);
+  const ashSizes = new Float32Array(TOTAL_ASH_MOTES);
+  const ashAlphas = new Float32Array(TOTAL_ASH_MOTES);
+  const ashRnd = mulberry32(4242);
+
+  const ashPool: AshMote[] = Array.from({ length: TOTAL_ASH_MOTES }, () => ({
+    x: (ashRnd() - 0.5) * 30.0,
+    y: 0.3 + ashRnd() * 10.5,
+    z: -16.5 + ashRnd() * 29.0,
+    vx: 0.18 + ashRnd() * 0.24,
+    vy: -0.14 - ashRnd() * 0.22,
+    vz: (ashRnd() - 0.5) * 0.18,
+    phase: ashRnd() * Math.PI * 2,
+    swirl: 0.22 + ashRnd() * 0.38,
+    size: 0.08 + ashRnd() * 0.11,
+    baseAlpha: 0.24 + ashRnd() * 0.34,
+  }));
+
+  const ashGeo = trackGeo(new THREE.BufferGeometry());
+  const ashPosAttr = new THREE.BufferAttribute(ashPositions, 3);
+  const ashSizeAttr = new THREE.BufferAttribute(ashSizes, 1);
+  const ashAlphaAttr = new THREE.BufferAttribute(ashAlphas, 1);
+  ashGeo.setAttribute("position", ashPosAttr);
+  ashGeo.setAttribute("aSize", ashSizeAttr);
+  ashGeo.setAttribute("aAlpha", ashAlphaAttr);
+
+  const ashMat = trackMat(createAshMoteMaterial());
+  const ashPoints = new THREE.Points(ashGeo, ashMat);
+  ashPoints.frustumCulled = false;
+  group.add(ashPoints);
+
+  // === 11. Subtle Low-Lying Cathedral Floor Mist (Masked out of the 8x8 board) ===
   const mistMatLow = trackMat(createMistMaterial(0.24, "#5d6278", 0.028, 0.0));
   const mistLow = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(48, 48)), mistMatLow);
   mistLow.rotation.x = -Math.PI / 2;
@@ -698,8 +1357,34 @@ export function createArenaEnv(): ArenaEnv {
     alphaAttr.needsUpdate = true;
   };
 
-  // Seed initial ember positions immediately so frame 0 looks alive
+  const updateAshMotes = (elapsedSec: number, dt: number, viewportHeightPx?: number) => {
+    if (viewportHeightPx && viewportHeightPx > 0) {
+      ashMat.uniforms.uViewportHeight.value = viewportHeightPx;
+    }
+    for (let i = 0; i < TOTAL_ASH_MOTES; i++) {
+      const m = ashPool[i];
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      m.z += m.vz * dt;
+      if (m.y < 0.25) m.y = 10.8;
+      if (m.x > 15.5) m.x = -15.5;
+      if (m.z > 13.0) m.z = -16.5;
+      if (m.z < -16.5) m.z = 13.0;
+
+      ashPositions[i * 3] = m.x + Math.sin(elapsedSec * 0.7 + m.phase) * m.swirl;
+      ashPositions[i * 3 + 1] = m.y;
+      ashPositions[i * 3 + 2] = m.z + Math.cos(elapsedSec * 0.6 + m.phase) * m.swirl;
+      ashSizes[i] = m.size;
+      const heightFade = Math.min(1, (m.y - 0.2) / 1.4) * Math.min(1, (11.0 - m.y) / 1.6);
+      ashAlphas[i] = m.baseAlpha * Math.max(0, heightFade);
+    }
+    ashPosAttr.needsUpdate = true;
+    ashSizeAttr.needsUpdate = true;
+    ashAlphaAttr.needsUpdate = true;
+  };
+
   updateEmbers(0, 780);
+  updateAshMotes(0, 0, 780);
 
   return {
     group,
@@ -718,9 +1403,23 @@ export function createArenaEnv(): ArenaEnv {
         b.flameMat.uniforms.uFlicker.value = flicker;
       }
 
+      for (let i = 0; i < bannerMats.length; i++) {
+        bannerMats[i].uniforms.uTime.value = elapsedSec;
+      }
+      for (let i = 0; i < godRayMats.length; i++) {
+        godRayMats[i].uniforms.uTime.value = elapsedSec;
+      }
+      for (let i = 0; i < candleFlameMeshes.length; i++) {
+        const cf = candleFlameMeshes[i];
+        const s = 0.86 + 0.22 * Math.sin(elapsedSec * 11.4 + cf.phase);
+        cf.mesh.scale.set(0.92, s, 0.92);
+        cf.mesh.position.y = cf.baseY + (s - 1.0) * 0.03;
+      }
+
       mistMatLow.uniforms.uTime.value = elapsedSec;
       mistMatHigh.uniforms.uTime.value = elapsedSec;
       updateEmbers(dt, viewportHeightPx);
+      updateAshMotes(elapsedSec, dt, viewportHeightPx);
     },
 
     getInfo(): ArenaEnvInfo {
@@ -728,6 +1427,12 @@ export function createArenaEnv(): ArenaEnv {
         pillars: PILLAR_SPECS.length,
         braziers: BRAZIER_POSITIONS.length,
         emberCount: TOTAL_EMBERS,
+        ashMoteCount: TOTAL_ASH_MOTES,
+        fallenSwords: FALLEN_SWORD_SPECS.length,
+        banners: BANNER_SPECS.length,
+        candleClusters: CANDLE_CLUSTER_POSITIONS.length,
+        godRayPlanes: godRayConfigs.length,
+        roseWindowZ: ROSE_WINDOW_Z,
         mistLayers: 2,
         minPillarClearance: Math.min(...PILLAR_SPECS.map((p) => Math.max(Math.abs(p.x), Math.abs(p.z)))),
         minBrazierClearance: Math.min(...BRAZIER_POSITIONS.map(([x, z]) => Math.max(Math.abs(x), Math.abs(z)))),

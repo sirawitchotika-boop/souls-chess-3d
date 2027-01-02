@@ -341,6 +341,7 @@
       left: 0;
       right: 0;
       z-index: 6;
+      transform: translateZ(0);
       pointer-events: none;
       padding:
         max(0.45rem, var(--safe-top))
@@ -505,6 +506,7 @@
       right: 0;
       bottom: 0;
       z-index: 6;
+      transform: translateZ(0);
       pointer-events: none;
       padding:
         0.5rem
@@ -1924,6 +1926,17 @@
               <div class="setting-hint">Vibrate on captures &amp; checks</div>
             </div>
             <button type="button" class="gothic-toggle" id="btnHaptics" aria-pressed="true">ON</button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-label-line">
+              <span>Board Models</span>
+              <span class="setting-hint" id="graphicsTierHint">Sculpted PBR (~2.9 MB)</span>
+            </div>
+            <div class="gothic-tabs" role="group" aria-label="Board model quality">
+              <button type="button" class="gothic-tab" data-graphics-tier="high" aria-pressed="true">High PBR</button>
+              <button type="button" class="gothic-tab" data-graphics-tier="low" aria-pressed="false">Low Fast</button>
+            </div>
           </div>
 
           <div class="setting-row">

@@ -4,6 +4,7 @@ import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
 
 export type AnimName = "idle" | "move" | "attack" | "defeat";
+export type GraphicsTier = "high" | "low";
 
 export interface WeaponAttachConfig {
   url: string;
@@ -28,7 +29,8 @@ export interface CharacterConfig {
   side: "white" | "black";
   name: string;
   modelUrl: string;
-  lodModelUrl?: string;
+  midModelUrl?: string;
+  lowModelUrl?: string;
   targetHeight: number;
   weapon: WeaponAttachConfig;
   animUrls: Record<AnimName, string>;
@@ -65,7 +67,15 @@ export interface RigPool {
   preloadBoard: (
     configs: CharacterConfig[],
     onProgress?: (loaded: number, total: number, label: string) => void,
+    tier?: GraphicsTier,
   ) => Promise<void>;
+  ensureTierLoaded: (
+    configs: CharacterConfig[],
+    tier: GraphicsTier,
+    onProgress?: (loaded: number, total: number, label: string) => void,
+  ) => Promise<void>;
+  setGraphicsTier: (tier: GraphicsTier) => void;
+  getGraphicsTier: () => GraphicsTier;
   preloadHeroesInBackground: (configs: CharacterConfig[]) => void;
   spawnStaticBoardPiece: (cfg: CharacterConfig) => THREE.Group;
   spawnAnimated: (cfg: CharacterConfig, preferHero?: boolean, idlePhase?: number) => LoadedKing;
@@ -209,6 +219,38 @@ function computeShaftCenterXZ(
   return { x: fallbackCenter.x, z: fallbackCenter.z };
 }
 
+function applySoulsFresnelRim(mat: THREE.MeshStandardMaterial, side: "white" | "black") {
+  if (mat.userData.soulsRimApplied) return;
+  mat.userData.soulsRimApplied = true;
+  const rimColor = new THREE.Color(side === "white" ? 0xffbe68 : 0x68c4ff);
+  const rimStrength = side === "white" ? 0.42 : 0.48;
+  const rimPower = 2.85;
+
+  mat.customProgramCacheKey = () => `souls_fresnel_${side}`;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRimColor = { value: rimColor };
+    shader.uniforms.uRimPower = { value: rimPower };
+    shader.uniforms.uRimStrength = { value: rimStrength };
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+        uniform vec3 uRimColor;
+        uniform float uRimPower;
+        uniform float uRimStrength;`,
+      )
+      .replace(
+        "#include <opaque_fragment>",
+        `float soulsNdotV = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
+        float soulsRim = pow(1.0 - soulsNdotV, uRimPower) * uRimStrength;
+        outgoingLight += uRimColor * soulsRim;
+        #include <opaque_fragment>`,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
 function prepareCharacterMaterials(scene: THREE.Object3D, side: "white" | "black") {
   scene.traverse((obj) => {
     if ((obj as THREE.Mesh).isMesh) {
@@ -221,6 +263,7 @@ function prepareCharacterMaterials(scene: THREE.Object3D, side: "white" | "black
           const sm = mat as THREE.MeshStandardMaterial;
           sm.envMapIntensity = side === "white" ? 1.15 : 1.35;
           sm.roughness = Math.min(0.95, Math.max(0.22, sm.roughness * 0.92));
+          applySoulsFresnelRim(sm, side);
         }
       });
     }
@@ -765,8 +808,9 @@ export async function loadKing(cfg: CharacterConfig): Promise<LoadedKing> {
 
 /**
  * Bake a posed rigged character + gripped weapon into a plain non-skinned THREE.Group.
- * Executed ONCE per unique piece type (~12 times total at startup) so all 32 resting
- * board pieces render with ZERO SkinnedMesh shader overhead and ZERO AnimationMixer CPU cost.
+ * Skins BOTH vertex `position` AND authored vertex `normal` through the active bone matrices
+ * so all 32 resting sculpted PBR pieces retain crisp normal-mapped armor/cloth shading with
+ * ZERO SkinnedMesh shader overhead and ZERO AnimationMixer CPU cost.
  */
 function bakeStaticIdleTemplate(rig: LoadedKing): THREE.Group {
   rig.root.position.set(0, 0, 0);
@@ -780,6 +824,13 @@ function bakeStaticIdleTemplate(rig: LoadedKing): THREE.Group {
   staticGroup.name = `static_${rig.name.replace(/\s+/g, "_")}`;
 
   const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const skinMat = new THREE.Matrix4();
+  const finalMat = new THREE.Matrix4();
+  const worldBindInv = new THREE.Matrix4();
+  const normalMat3 = new THREE.Matrix3();
+  const se = skinMat.elements;
+
   rig.model.traverse((obj) => {
     const sm = obj as THREE.SkinnedMesh;
     if (sm.isSkinnedMesh && sm.geometry) {
@@ -788,24 +839,87 @@ function bakeStaticIdleTemplate(rig: LoadedKing): THREE.Group {
       const posAttr = srcGeo.getAttribute("position");
       if (!posAttr) return;
 
+      const normAttr = srcGeo.getAttribute("normal");
+      const skinIdxAttr = srcGeo.getAttribute("skinIndex");
+      const skinWgtAttr = srcGeo.getAttribute("skinWeight");
+      const boneMats = sm.skeleton.boneMatrices;
+
       const bakedPos = new Float32Array(posAttr.count * 3);
-      for (let i = 0; i < posAttr.count; i++) {
-        v.fromBufferAttribute(posAttr, i);
-        sm.applyBoneTransform(i, v);
-        v.applyMatrix4(sm.matrixWorld);
-        bakedPos[i * 3] = v.x;
-        bakedPos[i * 3 + 1] = v.y;
-        bakedPos[i * 3 + 2] = v.z;
+      const bakedNorm = normAttr ? new Float32Array(posAttr.count * 3) : null;
+
+      worldBindInv.multiplyMatrices(sm.matrixWorld, sm.bindMatrixInverse);
+
+      if (skinIdxAttr && skinWgtAttr && boneMats) {
+        const bindMat = sm.bindMatrix;
+        for (let i = 0; i < posAttr.count; i++) {
+          const w0 = skinWgtAttr.getX(i);
+          const w1 = skinWgtAttr.getY(i);
+          const w2 = skinWgtAttr.getZ(i);
+          const w3 = skinWgtAttr.getW(i);
+          const wSum = w0 + w1 + w2 + w3;
+          const invW = wSum > 1e-6 ? 1 / wSum : 1;
+          const nw0 = w0 * invW;
+          const nw1 = w1 * invW;
+          const nw2 = w2 * invW;
+          const nw3 = w3 * invW;
+
+          const b0 = skinIdxAttr.getX(i) * 16;
+          const b1 = skinIdxAttr.getY(i) * 16;
+          const b2 = skinIdxAttr.getZ(i) * 16;
+          const b3 = skinIdxAttr.getW(i) * 16;
+
+          for (let k = 0; k < 16; k++) {
+            se[k] =
+              boneMats[b0 + k] * nw0 +
+              boneMats[b1 + k] * nw1 +
+              boneMats[b2 + k] * nw2 +
+              boneMats[b3 + k] * nw3;
+          }
+
+          // finalMat = matrixWorld * bindMatrixInverse * skinMat * bindMatrix
+          finalMat.multiplyMatrices(worldBindInv, skinMat);
+          finalMat.multiply(bindMat);
+
+          v.fromBufferAttribute(posAttr, i).applyMatrix4(finalMat);
+          bakedPos[i * 3] = v.x;
+          bakedPos[i * 3 + 1] = v.y;
+          bakedPos[i * 3 + 2] = v.z;
+
+          if (bakedNorm && normAttr) {
+            normalMat3.getNormalMatrix(finalMat);
+            n.fromBufferAttribute(normAttr, i).applyMatrix3(normalMat3).normalize();
+            bakedNorm[i * 3] = n.x;
+            bakedNorm[i * 3 + 1] = n.y;
+            bakedNorm[i * 3 + 2] = n.z;
+          }
+        }
+      } else {
+        normalMat3.getNormalMatrix(sm.matrixWorld);
+        for (let i = 0; i < posAttr.count; i++) {
+          v.fromBufferAttribute(posAttr, i).applyMatrix4(sm.matrixWorld);
+          bakedPos[i * 3] = v.x;
+          bakedPos[i * 3 + 1] = v.y;
+          bakedPos[i * 3 + 2] = v.z;
+          if (bakedNorm && normAttr) {
+            n.fromBufferAttribute(normAttr, i).applyMatrix3(normalMat3).normalize();
+            bakedNorm[i * 3] = n.x;
+            bakedNorm[i * 3 + 1] = n.y;
+            bakedNorm[i * 3 + 2] = n.z;
+          }
+        }
       }
 
       const bakedGeo = new THREE.BufferGeometry();
       bakedGeo.setAttribute("position", new THREE.BufferAttribute(bakedPos, 3));
+      if (bakedNorm) {
+        bakedGeo.setAttribute("normal", new THREE.BufferAttribute(bakedNorm, 3));
+      }
       const colAttr = srcGeo.getAttribute("color");
       if (colAttr) bakedGeo.setAttribute("color", colAttr);
       const uvAttr = srcGeo.getAttribute("uv");
       if (uvAttr) bakedGeo.setAttribute("uv", uvAttr);
       if (srcGeo.index) bakedGeo.setIndex(srcGeo.index);
-      bakedGeo.computeVertexNormals();
+      if (!bakedNorm) bakedGeo.computeVertexNormals();
       bakedGeo.computeBoundingSphere();
 
       const mesh = new THREE.Mesh(bakedGeo, sm.material);
@@ -829,11 +943,11 @@ function bakeStaticIdleTemplate(rig: LoadedKing): THREE.Group {
 }
 
 /**
- * Dual-LOD mobile asset pool for the 8×8 chess board:
- * 1) Startup loads ONLY the 12 tiny vertex-colored Board LODs (~960 KB total) + 10 weapons (~380 KB)
- *    + 11 animations, then bakes 12 static combat-posed meshes so all 32 resting pieces render with
- *    ZERO bone skinning and ~260k static tris total (14x lighter than raw skinned + shadow board).
- * 2) Full PBR textured Hero rigs load silently in the background for crisp 2-piece Action-Cam duels.
+ * 3-Tier PBR Mobile Asset Pool for the 8×8 chess board:
+ * 1) Default High PBR ("high"): loads 12 sculpted _mid.glb models (~3.5 MB total w/ weapons) keeping
+ *    512px WebP albedo + 256px normal & metallicRoughness maps, baked once with bone-skinned normals.
+ * 2) Low Fast ("low"): 1-tap toggle in Settings loads 12 tiny vertex-colored _low.glb models (~1.3 MB).
+ * 3) Hero rigs (.glb, 1024px WebP albedo + 512px normal/ORM): lazy-loaded silently for Action-Cam duels.
  */
 export function createRigPool(): RigPool {
   const draco = new DRACOLoader();
@@ -845,7 +959,17 @@ export function createRigPool(): RigPool {
   const weaponCache = new Map<string, GLTF>();
   const animCache = new Map<string, THREE.AnimationClip>();
   const staticCache = new Map<string, THREE.Group>();
+  const bakedGeos: THREE.BufferGeometry[] = [];
+  let activeTier: GraphicsTier = "high";
   let heroPreloadStarted = false;
+
+  const getBoardUrl = (cfg: CharacterConfig, tier: GraphicsTier): string => {
+    if (tier === "low") return cfg.lowModelUrl ?? cfg.midModelUrl ?? cfg.modelUrl;
+    return cfg.midModelUrl ?? cfg.lowModelUrl ?? cfg.modelUrl;
+  };
+
+  const getCacheKey = (cfg: CharacterConfig, tier: GraphicsTier): string =>
+    `${tier}_${cfg.side}_${cfg.name}_${cfg.baseOffsetY ?? 0.04}`;
 
   const spawnFromUrl = (cfg: CharacterConfig, charUrl: string, idlePhase: number): LoadedKing => {
     const charGltf = charCache.get(charUrl);
@@ -868,51 +992,55 @@ export function createRigPool(): RigPool {
     return buildRigInstance(cfg, clonedModel, clonedWeapon, rawClips, idlePhase, true);
   };
 
-  return {
-    async preloadBoard(configs, onProgress) {
-      const lodTasks = new Map<string, "white" | "black">();
-      const weaponUrls = new Set<string>();
-      const animUrls = new Set<string>();
+  const loadTierAssets = async (
+    configs: CharacterConfig[],
+    tier: GraphicsTier,
+    onProgress?: (loaded: number, total: number, label: string) => void,
+  ) => {
+    const charTasks = new Map<string, "white" | "black">();
+    const weaponUrls = new Set<string>();
+    const animUrls = new Set<string>();
 
-      for (const c of configs) {
-        const boardUrl = c.lodModelUrl ?? c.modelUrl;
-        if (!charCache.has(boardUrl)) lodTasks.set(boardUrl, c.side);
-        if (!weaponCache.has(c.weapon.url)) weaponUrls.add(c.weapon.url);
-        for (const a of Object.values(c.animUrls)) {
-          if (!animCache.has(a)) animUrls.add(a);
-        }
+    for (const c of configs) {
+      const boardUrl = getBoardUrl(c, tier);
+      if (!charCache.has(boardUrl)) charTasks.set(boardUrl, c.side);
+      if (!weaponCache.has(c.weapon.url)) weaponUrls.add(c.weapon.url);
+      for (const a of Object.values(c.animUrls)) {
+        if (!animCache.has(a)) animUrls.add(a);
       }
+    }
 
-      const queue: Array<{ label: string; run: () => Promise<void> }> = [];
-      for (const url of animUrls) {
-        queue.push({
-          label: "Loading animations…",
-          run: async () => {
-            const g = await loader.loadAsync(url);
-            animCache.set(url, g.animations[0]);
-          },
-        });
-      }
-      for (const url of weaponUrls) {
-        queue.push({
-          label: "Forging weapons…",
-          run: async () => {
-            const g = await loader.loadAsync(url);
-            weaponCache.set(url, g);
-          },
-        });
-      }
-      for (const [url, side] of lodTasks.entries()) {
-        queue.push({
-          label: "Summoning champions…",
-          run: async () => {
-            const g = await loader.loadAsync(url);
-            prepareCharacterMaterials(g.scene, side);
-            charCache.set(url, g);
-          },
-        });
-      }
+    const queue: Array<{ label: string; run: () => Promise<void> }> = [];
+    for (const url of animUrls) {
+      queue.push({
+        label: "Loading animations…",
+        run: async () => {
+          const g = await loader.loadAsync(url);
+          animCache.set(url, g.animations[0]);
+        },
+      });
+    }
+    for (const url of weaponUrls) {
+      queue.push({
+        label: "Forging weapons…",
+        run: async () => {
+          const g = await loader.loadAsync(url);
+          weaponCache.set(url, g);
+        },
+      });
+    }
+    for (const [url, side] of charTasks.entries()) {
+      queue.push({
+        label: tier === "high" ? "Summoning PBR champions…" : "Summoning fast champions…",
+        run: async () => {
+          const g = await loader.loadAsync(url);
+          prepareCharacterMaterials(g.scene, side);
+          charCache.set(url, g);
+        },
+      });
+    }
 
+    if (queue.length > 0) {
       let done = 0;
       const total = queue.length;
       const concurrency = 4;
@@ -928,16 +1056,42 @@ export function createRigPool(): RigPool {
       };
 
       await Promise.all(Array.from({ length: Math.min(concurrency, total) }, worker));
+    }
 
-      // Bake all 12 static posed board templates once (~15ms total)
-      for (const c of configs) {
-        const cacheKey = `${c.side}_${c.name}_${c.baseOffsetY ?? 0.04}`;
-        if (!staticCache.has(cacheKey)) {
-          const boardUrl = c.lodModelUrl ?? c.modelUrl;
-          const tempRig = spawnFromUrl(c, boardUrl, 0.5);
-          staticCache.set(cacheKey, bakeStaticIdleTemplate(tempRig));
-        }
+    // Bake all 12 static posed board templates for this tier once (~20ms total)
+    for (const c of configs) {
+      const cacheKey = getCacheKey(c, tier);
+      if (!staticCache.has(cacheKey)) {
+        const boardUrl = getBoardUrl(c, tier);
+        const tempRig = spawnFromUrl(c, boardUrl, 0.5);
+        const baked = bakeStaticIdleTemplate(tempRig);
+        baked.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh && m.geometry && m.parent === baked) {
+            bakedGeos.push(m.geometry);
+          }
+        });
+        staticCache.set(cacheKey, baked);
       }
+    }
+  };
+
+  return {
+    async preloadBoard(configs, onProgress, tier = "high") {
+      activeTier = tier;
+      await loadTierAssets(configs, tier, onProgress);
+    },
+
+    async ensureTierLoaded(configs, tier, onProgress) {
+      await loadTierAssets(configs, tier, onProgress);
+    },
+
+    setGraphicsTier(tier) {
+      activeTier = tier;
+    },
+
+    getGraphicsTier() {
+      return activeTier;
     },
 
     preloadHeroesInBackground(configs) {
@@ -956,7 +1110,7 @@ export function createRigPool(): RigPool {
             charCache.set(c.modelUrl, g);
           })
           .catch(() => {
-            // Non-fatal: Action-Cam gracefully falls back to LOD rig if Hero fetch fails
+            // Non-fatal: Action-Cam gracefully falls back to active board tier if Hero fetch fails
           })
           .finally(() => {
             window.setTimeout(loadNext, 120);
@@ -966,12 +1120,18 @@ export function createRigPool(): RigPool {
     },
 
     spawnStaticBoardPiece(cfg) {
-      const cacheKey = `${cfg.side}_${cfg.name}_${cfg.baseOffsetY ?? 0.04}`;
+      const cacheKey = getCacheKey(cfg, activeTier);
       let template = staticCache.get(cacheKey);
       if (!template) {
-        const boardUrl = cfg.lodModelUrl ?? cfg.modelUrl;
+        const boardUrl = getBoardUrl(cfg, activeTier);
         const tempRig = spawnFromUrl(cfg, boardUrl, 0.5);
         template = bakeStaticIdleTemplate(tempRig);
+        template.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh && m.geometry && m.parent === template) {
+            bakedGeos.push(m.geometry);
+          }
+        });
         staticCache.set(cacheKey, template);
       }
       return template.clone(true);
@@ -979,12 +1139,14 @@ export function createRigPool(): RigPool {
 
     spawnAnimated(cfg, preferHero = false, idlePhase = 0.5) {
       const heroReady = preferHero && charCache.has(cfg.modelUrl);
-      const url = heroReady ? cfg.modelUrl : (cfg.lodModelUrl ?? cfg.modelUrl);
+      const url = heroReady ? cfg.modelUrl : getBoardUrl(cfg, activeTier);
       return spawnFromUrl(cfg, url, idlePhase);
     },
 
     dispose() {
       draco.dispose();
+      for (const g of bakedGeos) g.dispose();
+      bakedGeos.length = 0;
       charCache.clear();
       weaponCache.clear();
       animCache.clear();

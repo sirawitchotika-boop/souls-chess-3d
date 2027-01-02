@@ -1,10 +1,13 @@
 /**
- * Single source of truth for Souls Chess 3D external assets and mobile gltf-transform budgets.
+ * Single source of truth for Souls Chess 3D external assets and 3-tier mobile gltf-transform budgets.
  * - OpenGame characters & animations are fetched + optimized into public/assets/opengame/ (gitignored).
- *   Each character produces TWO files:
- *     1) <key>_lod.glb : ~4.5k–6.5k tri vertex-colored Board LOD (~90 KB) for silky 60 FPS with 32 pieces.
- *     2) <key>.glb     : Full PBR textured seam-safe Hero rig (~550–800 KB) for 2-piece Action-Cam duels.
- * - Mint.gg CC0 weapons are fetched + optimized into public/assets/weapons/ (public domain, ~350 KB total).
+ *   Each character produces THREE tiers:
+ *     1) <key>_low.glb : ~4.2k–7.0k tri vertex-colored Low Fast LOD (~1.3 MB total) for 1-tap Low toggle.
+ *     2) <key>_mid.glb : ~9k–13k tri seam-safe High PBR Board model (~3.5 MB total, DEFAULT) with 512px WebP
+ *                        albedo + 256px normal & metallicRoughness maps.
+ *     3) <key>.glb     : Full close-up Action-Cam Hero rig (1024px WebP albedo + 512px normal/ORM maps),
+ *                        lazy-loaded silently in the background.
+ * - Mint.gg CC0 weapons are tracked in public/assets/weapons/ (~380 KB total).
  */
 
 export const CHARACTER_ASSETS = [
@@ -56,23 +59,45 @@ export const WEAPON_ASSETS = [
 ];
 
 /**
- * Dual-LOD optimization tiers tuned for real Android Chrome performance:
- * - Hero tier: seam-safe MeshoptSimplifier + WebP textures for close-up 2-piece Action-Cam duels.
- * - Board LOD tier: bakes 4K albedo pixels into linear vertex colors (COLOR_0) then simplifies
- *   to ~4.5k–6.5k triangles with ZERO UV-seam blotches and ZERO texture sampling overhead.
+ * 3-Tier optimization specs tuned for real Android Chrome performance:
+ * - Hero tier (.glb):      1024px WebP albedo + 512px normal/ORM maps for close-up Action-Cam duels.
+ * - Mid PBR tier (_mid):   Default board tier (~9k–13k tris, 512px WebP albedo + 256px normal/ORM maps).
+ * - Low Fast tier (_low):  Vertex-colored (~4.2k–7.0k tris, zero textures) for 1-tap Low toggle.
  */
 export const OPTIMIZATION_TIERS = {
-  hero:   { ratio: 0.25, error: 0.02, albedoSize: 512, mapSize: 256, webpQuality: 84, lockBorder: false, lodTris: 7000 },
-  major:  { ratio: 0.20, error: 0.03, albedoSize: 512, mapSize: 256, webpQuality: 80, lockBorder: false, lodTris: 6200 },
-  minor:  { ratio: 0.20, error: 0.03, albedoSize: 512, mapSize: 256, webpQuality: 80, lockBorder: false, lodTris: 6200 },
-  pawn:   { ratio: 0.15, error: 0.04, albedoSize: 384, mapSize: 256, webpQuality: 76, lockBorder: false, lodTris: 4200 },
-  weapon: { ratio: 0.16, error: 0.012, albedoSize: 256, mapSize: 256, webpQuality: 80, lockBorder: true, lodTris: 3000 },
+  hero: {
+    ratio: 0.25, error: 0.02, albedoSize: 1024, mapSize: 512, webpQuality: 82, lockBorder: false,
+    midTris: 12500, midError: 0.045, midAlbedoSize: 512, midMapSize: 256, midWebpQuality: 76,
+    lowTris: 7000,
+  },
+  major: {
+    ratio: 0.20, error: 0.03, albedoSize: 1024, mapSize: 512, webpQuality: 80, lockBorder: false,
+    midTris: 11200, midError: 0.05, midAlbedoSize: 512, midMapSize: 256, midWebpQuality: 74,
+    lowTris: 6200,
+  },
+  minor: {
+    ratio: 0.20, error: 0.03, albedoSize: 1024, mapSize: 512, webpQuality: 80, lockBorder: false,
+    midTris: 11000, midError: 0.05, midAlbedoSize: 512, midMapSize: 256, midWebpQuality: 74,
+    lowTris: 6200,
+  },
+  pawn: {
+    ratio: 0.16, error: 0.035, albedoSize: 1024, mapSize: 512, webpQuality: 78, lockBorder: false,
+    midTris: 9400, midError: 0.055, midAlbedoSize: 512, midMapSize: 256, midWebpQuality: 72,
+    lowTris: 4200,
+  },
+  weapon: {
+    ratio: 0.16, error: 0.012, albedoSize: 256, mapSize: 256, webpQuality: 80, lockBorder: true,
+    lowTris: 3000,
+  },
 };
 
 /** Hard mobile budget guardrails enforced by scripts/optimize-assets.mjs */
 export const MOBILE_BUDGET_LIMITS = {
-  maxBoardLodPayloadMB: 2.2,    // 12 board LODs + 10 weapons combined initial startup payload
-  maxBoard32LodTris: 285_000,   // All 32 static pieces + 32 weapons simultaneously on board (down from 3.7M!)
-  maxTotalAssetMB: 11.5,        // All Hero + LOD + weapon GLBs combined
-  maxTextureVramMB: 40.0,       // Uncompressed RGBA8 + mipmaps VRAM across unique shared textures
+  maxBoardLowPayloadMB: 2.2,    // 12 _low.glb + 10 weapons (~1.3 MB)
+  maxBoardMidPayloadMB: 4.2,    // 12 _mid.glb + 10 weapons (~3.5 MB default High PBR startup)
+  maxBoard32LowTris: 285_000,   // All 32 Low static pieces + 32 weapons
+  maxBoard32MidTris: 465_000,   // All 32 High PBR static pieces + 32 weapons
+  maxTotalAssetMB: 20.0,        // Combined Hero + Mid + Low + weapon GLBs
+  maxMidTextureVramMB: 38.0,    // Uncompressed RGBA8 + mipmaps VRAM for 12 Mid PBR models + 10 weapons
+  maxHeroTextureVramMB: 110.0,  // Worst-case VRAM if all 12 lazy-loaded Hero rigs are cached
 };

@@ -97,7 +97,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Execution Cleave",
       lore: "Last sworn sovereign of the Ashen Order, bound to kindle the dying throne with twin arcs of solar flame.",
       modelUrl: "./assets/opengame/king_white.glb",
-      lodModelUrl: "./assets/opengame/king_white_lod.glb",
+      midModelUrl: "./assets/opengame/king_white_mid.glb",
+      lowModelUrl: "./assets/opengame/king_white_low.glb",
       targetHeight: 2.08,
       weapon: {
         url: "./assets/weapons/claymore.glb",
@@ -139,7 +140,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Whirlwind Cyclone",
       lore: "First Valkyrie of the Dawn Bell; her unbroken 360-degree tempest scours every rank clean of shadow.",
       modelUrl: "./assets/opengame/queen_white.glb",
-      lodModelUrl: "./assets/opengame/queen_white_lod.glb",
+      midModelUrl: "./assets/opengame/queen_white_mid.glb",
+      lowModelUrl: "./assets/opengame/queen_white_low.glb",
       targetHeight: 1.92,
       weapon: {
         url: "./assets/weapons/longsword.glb",
@@ -181,7 +183,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Seismic Ground Slam",
       lore: "An animate kiln-bastion carved from topaz slag, shattering cathedral stone beneath every tectonic stride.",
       modelUrl: "./assets/opengame/rook_white.glb",
-      lodModelUrl: "./assets/opengame/rook_white_lod.glb",
+      midModelUrl: "./assets/opengame/rook_white_mid.glb",
+      lowModelUrl: "./assets/opengame/rook_white_low.glb",
       targetHeight: 1.84,
       weapon: {
         url: "./assets/weapons/war_hammer.glb",
@@ -223,7 +226,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Cathedral Smite",
       lore: "Seer of the shattered Glasshouse who inscribes golden sigils to call down pillars of judgement.",
       modelUrl: "./assets/opengame/bishop_white.glb",
-      lodModelUrl: "./assets/opengame/bishop_white_lod.glb",
+      midModelUrl: "./assets/opengame/bishop_white_mid.glb",
+      lowModelUrl: "./assets/opengame/bishop_white_low.glb",
       targetHeight: 1.78,
       weapon: {
         url: "./assets/weapons/crystal_staff.glb",
@@ -265,7 +269,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Sonic Charge",
       lore: "Horned warden of Oakhollow who vaults over unbroken phalanxes in a thunderous shock-cone lunge.",
       modelUrl: "./assets/opengame/knight_white.glb",
-      lodModelUrl: "./assets/opengame/knight_white_lod.glb",
+      midModelUrl: "./assets/opengame/knight_white_mid.glb",
+      lowModelUrl: "./assets/opengame/knight_white_low.glb",
       targetHeight: 1.78,
       weapon: {
         url: "./assets/weapons/longsword.glb",
@@ -307,7 +312,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Steel Thrust",
       lore: "Humble ash-sworn spearman marching toward the eighth rank to earn ascension by fire.",
       modelUrl: "./assets/opengame/pawn_white.glb",
-      lodModelUrl: "./assets/opengame/pawn_white_lod.glb",
+      midModelUrl: "./assets/opengame/pawn_white_mid.glb",
+      lowModelUrl: "./assets/opengame/pawn_white_low.glb",
       targetHeight: 1.34,
       weapon: {
         url: "./assets/weapons/spear.glb",
@@ -352,7 +358,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Execution Cleave",
       lore: "Abyssal usurper of the sunken caldera whose iron greataxe splits light into cold blue lightning.",
       modelUrl: "./assets/opengame/king_black.glb",
-      lodModelUrl: "./assets/opengame/king_black_lod.glb",
+      midModelUrl: "./assets/opengame/king_black_mid.glb",
+      lowModelUrl: "./assets/opengame/king_black_low.glb",
       targetHeight: 2.12,
       weapon: {
         url: "./assets/weapons/battle_axe.glb",
@@ -394,7 +401,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Whirlwind Cyclone",
       lore: "Matriarch of the Dolmen choir who dances across open files in a whistling void-blade vortex.",
       modelUrl: "./assets/opengame/queen_black.glb",
-      lodModelUrl: "./assets/opengame/queen_black_lod.glb",
+      midModelUrl: "./assets/opengame/queen_black_mid.glb",
+      lowModelUrl: "./assets/opengame/queen_black_low.glb",
       targetHeight: 1.92,
       weapon: {
         url: "./assets/weapons/rapier.glb",
@@ -436,7 +444,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Seismic Ground Slam",
       lore: "Siege-warden entombed in riveted iron whose overhead hammerfall erupts jagged void basalt.",
       modelUrl: "./assets/opengame/rook_black.glb",
-      lodModelUrl: "./assets/opengame/rook_black_lod.glb",
+      midModelUrl: "./assets/opengame/rook_black_mid.glb",
+      lowModelUrl: "./assets/opengame/rook_black_low.glb",
       targetHeight: 1.86,
       weapon: {
         url: "./assets/weapons/flanged_mace.glb",
@@ -478,7 +487,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Cathedral Smite",
       lore: "Excommunicated deacon who channels profane lunar seals to rend heretics from across the nave.",
       modelUrl: "./assets/opengame/bishop_black.glb",
-      lodModelUrl: "./assets/opengame/bishop_black_lod.glb",
+      midModelUrl: "./assets/opengame/bishop_black_mid.glb",
+      lowModelUrl: "./assets/opengame/bishop_black_low.glb",
       targetHeight: 1.78,
       weapon: {
         url: "./assets/weapons/halberd.glb",
@@ -520,7 +530,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Sonic Charge",
       lore: "Feral labyrinth breaker who leaps clear over shields to crush flank formations on landing.",
       modelUrl: "./assets/opengame/knight_black.glb",
-      lodModelUrl: "./assets/opengame/knight_black_lod.glb",
+      midModelUrl: "./assets/opengame/knight_black_mid.glb",
+      lowModelUrl: "./assets/opengame/knight_black_low.glb",
       targetHeight: 1.80,
       weapon: {
         url: "./assets/weapons/halberd.glb",
@@ -562,7 +573,8 @@ export const PIECE_ROSTER: Record<PieceSide, Record<PieceType, PieceSpec>> = {
       signatureAttack: "Steel Thrust",
       lore: "Hollowed legionnaire bound by an iron oath to hold the line or claim a fallen crown.",
       modelUrl: "./assets/opengame/pawn_black.glb",
-      lodModelUrl: "./assets/opengame/pawn_black_lod.glb",
+      midModelUrl: "./assets/opengame/pawn_black_mid.glb",
+      lowModelUrl: "./assets/opengame/pawn_black_low.glb",
       targetHeight: 1.34,
       weapon: {
         url: "./assets/weapons/gladius.glb",

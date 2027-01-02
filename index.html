@@ -269,7 +269,7 @@
       white-space: nowrap;
       backdrop-filter: blur(6px);
       -webkit-backdrop-filter: blur(6px);
-      max-width: 68%;
+      max-width: 58%;
       overflow: hidden;
       text-overflow: ellipsis;
     }
@@ -284,25 +284,49 @@
 
     .cam-pills {
       display: inline-flex;
-      gap: 0.22rem;
+      align-items: center;
+      gap: 0.24rem;
       pointer-events: auto;
+      flex: none;
     }
     .mini-pill-btn {
-      min-block-size: 28px;
-      padding: 0.18rem 0.48rem;
+      min-block-size: 30px;
+      padding: 0.2rem 0.5rem;
       border-radius: 999px;
       border: 1px solid rgba(204, 168, 114, 0.28);
       background: rgba(15, 13, 20, 0.88);
       color: #c7bdb0;
-      font-size: 10.5px;
+      font-size: 11px;
       font-weight: 700;
       cursor: pointer;
       font-family: inherit;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.28rem;
+      white-space: nowrap;
+      transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
     }
     .mini-pill-btn[aria-pressed="true"] {
       border-color: var(--border-strong);
       color: #fff3dd;
       background: rgba(114, 54, 18, 0.88);
+    }
+    .mini-pill-btn.danger-toggle .danger-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(223, 92, 92, 0.55);
+      flex: none;
+    }
+    .mini-pill-btn.danger-toggle[aria-pressed="true"] {
+      border-color: rgba(240, 86, 96, 0.88);
+      background: rgba(126, 20, 30, 0.92);
+      color: #ffe8ea;
+      box-shadow: 0 0 10px rgba(220, 46, 60, 0.38);
+    }
+    .mini-pill-btn.danger-toggle[aria-pressed="true"] .danger-dot {
+      background: #ff5864;
+      box-shadow: 0 0 7px rgba(255, 88, 100, 0.92);
     }
 
     /* Action-Cam Duel Cinematic HUD Strip (leaves 3D battle unobstructed in center) */
@@ -819,10 +843,211 @@
       border-color: rgba(223, 92, 92, 0.36);
     }
 
+    .gameover-stats {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+      margin: 0.1rem 0 0.25rem;
+    }
+    .gameover-stat {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.26rem;
+      padding: 0.22rem 0.58rem;
+      border-radius: 999px;
+      border: 1px solid rgba(204, 168, 114, 0.28);
+      background: rgba(18, 15, 24, 0.88);
+      font-size: 11px;
+      font-weight: 600;
+      color: #e6dac6;
+      font-variant-numeric: tabular-nums;
+    }
+    .gameover-stat strong {
+      color: #f6c978;
+      font-weight: 700;
+    }
+    .gameover-stat.abyss strong {
+      color: #8fd2ff;
+    }
+
+    /* Quick Warrior Codex Dialog */
+    #codexDialog {
+      width: min(94vw, 400px);
+      max-height: min(84dvh, 660px);
+      overflow: hidden;
+    }
+    #codexDialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+    .codex-body {
+      padding: 0.9rem 0.85rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+      max-height: min(84dvh, 660px);
+      min-height: 0;
+    }
+    .codex-head {
+      display: flex;
+      flex-direction: column;
+      gap: 0.48rem;
+      flex: 0 0 auto;
+    }
+    .codex-head-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .codex-count {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .codex-list {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      display: flex;
+      flex-direction: column;
+      gap: 0.46rem;
+      padding-right: 0.14rem;
+    }
+    .codex-section-label {
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--ember);
+      padding: 0.2rem 0.1rem 0.05rem;
+    }
+    .codex-section-label.black {
+      color: var(--abyss);
+      margin-top: 0.22rem;
+    }
+    .codex-card {
+      border-radius: 0.62rem;
+      border: 1px solid rgba(204, 168, 114, 0.22);
+      background: rgba(20, 17, 27, 0.94);
+      padding: 0.56rem 0.62rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.34rem;
+    }
+    .codex-card.black {
+      border-color: rgba(92, 191, 255, 0.22);
+      background: rgba(15, 19, 30, 0.94);
+    }
+    .codex-card-top {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .codex-glyph {
+      width: 34px;
+      height: 34px;
+      border-radius: 999px;
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      line-height: 1;
+      background: rgba(36, 24, 14, 0.95);
+      border: 1.5px solid rgba(245, 149, 54, 0.72);
+      color: #fff2d6;
+    }
+    .codex-card.black .codex-glyph {
+      background: rgba(12, 22, 38, 0.95);
+      border-color: rgba(92, 191, 255, 0.72);
+      color: #dff2ff;
+    }
+    .codex-ident {
+      flex: 1 1 auto;
+      min-inline-size: 0;
+    }
+    .codex-name {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 700;
+      color: #f6ead6;
+      line-height: 1.2;
+    }
+    .codex-role {
+      margin: 0.08rem 0 0;
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.2;
+    }
+    .codex-voice-btn {
+      flex: none;
+      min-block-size: 32px;
+      padding: 0.18rem 0.52rem;
+      border-radius: 999px;
+      border: 1px solid rgba(204, 168, 114, 0.34);
+      background: rgba(31, 24, 38, 0.96);
+      color: #f2e4cc;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.24rem;
+    }
+    .codex-voice-btn svg {
+      width: 12px;
+      height: 12px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    .codex-voice-btn:active,
+    .codex-voice-btn.playing {
+      border-color: rgba(246, 178, 92, 0.88);
+      background: rgba(144, 68, 20, 0.88);
+      color: #fff6e6;
+    }
+    .codex-card.black .codex-voice-btn:active,
+    .codex-card.black .codex-voice-btn.playing {
+      border-color: rgba(92, 191, 255, 0.88);
+      background: rgba(24, 72, 128, 0.88);
+      color: #e6f6ff;
+    }
+    .codex-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.28rem 0.55rem;
+      font-size: 11px;
+      color: #d6cbb8;
+    }
+    .codex-meta span {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.22rem;
+    }
+    .codex-meta b {
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .codex-lore {
+      margin: 0;
+      font-size: 11.5px;
+      line-height: 1.4;
+      color: #a89d8e;
+      font-style: italic;
+    }
+
     .toast {
       position: fixed;
       left: 50%;
-      bottom: max(4rem, calc(env(safe-area-inset-bottom, 0px) + 3.6rem));
+      bottom: max(6.3rem, calc(env(safe-area-inset-bottom, 0px) + 6.0rem));
       transform: translateX(-50%) translateY(10px);
       padding: 0.36rem 0.72rem;
       border-radius: 999px;
@@ -838,6 +1063,13 @@
       white-space: nowrap;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .toast, .souls-banner, .souls-banner-text, .gameover-overlay, .gameover-title, .mini-pill-btn {
+        transition: none !important;
+        animation: none !important;
+      }
+    }
   </style>
 </head>
 <body>
@@ -882,9 +1114,15 @@
       <div class="stage-overlay-top" id="stageTopHud">
         <span class="pill">
           <span class="pill-dot" id="pieceDot"></span>
-          <span id="selectedLabel">Tap a White warrior to move</span>
+          <span id="selectedLabel">Tap White · Black to inspect</span>
         </span>
-        <span class="pill" id="camStatePill">Action-Cam: ON</span>
+        <div class="cam-pills" role="group" aria-label="Tactical overlays">
+          <button type="button" class="mini-pill-btn danger-toggle" id="btnDangerZone" aria-pressed="false" title="Highlight squares attacked by Black">
+            <span class="danger-dot" aria-hidden="true"></span>
+            <span id="dangerLabel">Danger</span>
+          </button>
+          <button type="button" class="mini-pill-btn" id="btnCodex" title="Open Warrior Codex">Codex</button>
+        </div>
       </div>
 
       <div class="stage-overlay-bottom" id="stageBottomHud">
@@ -918,8 +1156,13 @@
         <div class="gameover-card">
           <h2 class="gameover-title" id="gameoverTitle">Victory Achieved</h2>
           <p class="gameover-sub" id="gameoverSub">Checkmate — Ashen Order triumphs.</p>
+          <div class="gameover-stats" id="gameoverStats">
+            <span class="gameover-stat" id="gameoverMoves">Moves: <strong>1</strong></span>
+            <span class="gameover-stat" id="gameoverMaterial">Material: <strong>Even</strong></span>
+            <span class="gameover-stat" id="gameoverDiff">AI: <strong>Med</strong></span>
+          </div>
           <div class="dlg-actions" style="justify-content:center;">
-            <button type="button" class="btn" id="btnInspectBoard">Inspect</button>
+            <button type="button" class="btn" id="btnInspectBoard">Inspect Board</button>
             <button type="button" class="btn" id="btnRematch" aria-pressed="true">Rematch</button>
           </div>
         </div>
@@ -1004,16 +1247,16 @@
 
   <!-- Native Modal Dialog: New Game Confirmation -->
   <dialog id="newGameDialog" closedby="any" aria-labelledby="newGameTitle">
-    <form method="dialog" class="dlg-body">
+    <div class="dlg-body">
       <div>
         <h1 class="dlg-title" id="newGameTitle">Start a New Match?</h1>
         <p class="dlg-desc">Your current board position will reset to Move 1 against the selected AI difficulty.</p>
       </div>
       <div class="dlg-actions">
-        <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
-        <button type="submit" value="confirm" class="btn danger">Start New</button>
+        <button type="button" id="btnCancelNewGame" class="btn" autofocus>Cancel</button>
+        <button type="button" id="btnConfirmNewGame" class="btn danger">Start New</button>
       </div>
-    </form>
+    </div>
   </dialog>
 
   <!-- Native Modal Dialog: Audio & Quick Settings -->
@@ -1086,6 +1329,29 @@
       <div class="dlg-actions">
         <button type="button" class="btn" id="btnTestAudio">Test Clash</button>
         <button type="button" class="btn" id="btnCloseSettings" aria-pressed="true">Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Native Modal Dialog: Quick Warrior Codex (12 White & Black Champions + 1-tap Voice Audition) -->
+  <dialog id="codexDialog" closedby="any" aria-labelledby="codexTitle">
+    <div class="codex-body">
+      <div class="codex-head">
+        <div class="codex-head-top">
+          <h1 class="dlg-title" id="codexTitle">Warrior Codex</h1>
+          <span class="codex-count" id="codexCount">12 Champions</span>
+        </div>
+        <div class="seg-group" role="group" aria-label="Filter faction">
+          <button type="button" class="seg-btn" data-codex-filter="all" aria-pressed="true">All (12)</button>
+          <button type="button" class="seg-btn" data-codex-filter="white" aria-pressed="false">Ashen (6)</button>
+          <button type="button" class="seg-btn" data-codex-filter="black" aria-pressed="false">Abyssal (6)</button>
+        </div>
+      </div>
+
+      <div class="codex-list" id="codexList" role="region" aria-label="Champions list"></div>
+
+      <div class="dlg-actions">
+        <button type="button" class="btn" id="btnCloseCodex" aria-pressed="true">Close</button>
       </div>
     </div>
   </dialog>

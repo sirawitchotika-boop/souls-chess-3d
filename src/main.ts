@@ -15,6 +15,13 @@ import {
   type PieceType,
 } from "./scene/PieceRoster";
 import { chooseAIMove, type AIDifficulty } from "./game/ChessAI";
+import {
+  applySavedMatch,
+  clearSavedMatch,
+  hasSavedMatch,
+  loadSavedMatch,
+  saveMatchState,
+} from "./game/MatchStorage";
 import { createSoundFX } from "./audio/SoundFX";
 
 type ActionCamMode = "all" | "major" | "off";
@@ -53,7 +60,22 @@ const STARTING_COUNTS: Record<PieceSide, Record<PieceType, number>> = {
   black: { k: 1, q: 1, r: 2, b: 2, n: 2, p: 8 },
 };
 const CAPTURE_ORDER: PieceType[] = ["q", "r", "b", "n", "p"];
+const CODEX_ORDER: PieceType[] = ["k", "q", "r", "b", "n", "p"];
+const ROLE_TITLES: Record<PieceType, string> = {
+  k: "King",
+  q: "Queen",
+  r: "Rook",
+  b: "Bishop",
+  n: "Knight",
+  p: "Pawn",
+};
 const FILES = "abcdefgh";
+const ALL_SQUARES: Square[] = [];
+for (let r = 1; r <= 8; r++) {
+  for (let f = 0; f < 8; f++) {
+    ALL_SQUARES.push(`${FILES[f]}${r}` as Square);
+  }
+}
 
 const qs = new URLSearchParams(location.search);
 const initialFen = qs.get("fen");
@@ -78,7 +100,9 @@ const matBlackEl = document.getElementById("matBlack")!;
 
 const pieceDot = document.getElementById("pieceDot")!;
 const selectedLabel = document.getElementById("selectedLabel")!;
-const camStatePill = document.getElementById("camStatePill")!;
+const btnDangerZone = document.getElementById("btnDangerZone") as HTMLButtonElement;
+const dangerLabel = document.getElementById("dangerLabel")!;
+const btnCodex = document.getElementById("btnCodex") as HTMLButtonElement;
 const lastMovePill = document.getElementById("lastMovePill")!;
 const stageTopHud = document.getElementById("stageTopHud")!;
 const stageBottomHud = document.getElementById("stageBottomHud")!;
@@ -95,6 +119,9 @@ const soulsBannerSub = document.getElementById("soulsBannerSub")!;
 const gameoverOverlay = document.getElementById("gameoverOverlay")!;
 const gameoverTitle = document.getElementById("gameoverTitle")!;
 const gameoverSub = document.getElementById("gameoverSub")!;
+const gameoverMoves = document.getElementById("gameoverMoves")!;
+const gameoverMaterial = document.getElementById("gameoverMaterial")!;
+const gameoverDiff = document.getElementById("gameoverDiff")!;
 
 const btnActionCam = document.getElementById("btnActionCam") as HTMLButtonElement;
 const actionCamTxt = document.getElementById("actionCamTxt")!;
@@ -106,6 +133,10 @@ const promoDialog = document.getElementById("promoDialog") as HTMLDialogElement;
 const btnCancelPromo = document.getElementById("btnCancelPromo") as HTMLButtonElement;
 const newGameDialog = document.getElementById("newGameDialog") as HTMLDialogElement;
 const settingsDialog = document.getElementById("settingsDialog") as HTMLDialogElement;
+const codexDialog = document.getElementById("codexDialog") as HTMLDialogElement;
+const codexList = document.getElementById("codexList")!;
+const codexCount = document.getElementById("codexCount")!;
+const btnCloseCodex = document.getElementById("btnCloseCodex") as HTMLButtonElement;
 const btnMuteAll = document.getElementById("btnMuteAll") as HTMLButtonElement;
 const rangeMusic = document.getElementById("rangeMusic") as HTMLInputElement;
 const valMusic = document.getElementById("valMusic")!;
@@ -267,6 +298,17 @@ function computeEnemyRange(chess: Chess, sq: Square): { reach: Square[]; threat:
   return { reach, threat };
 }
 
+function computeBlackAttackedSquares(chess: Chess): Square[] {
+  const attacked: Square[] = [];
+  for (let i = 0; i < ALL_SQUARES.length; i++) {
+    const sq = ALL_SQUARES[i];
+    if (chess.isAttacked(sq, "b")) {
+      attacked.push(sq);
+    }
+  }
+  return attacked;
+}
+
 async function boot() {
   const stage = createBoardStage(canvas);
   const { renderer, scene, camera, tileMeshes, setHighlights, updateEffects, createPieceBase } = stage;
@@ -315,22 +357,43 @@ async function boot() {
     loaderFill.style.width = `${pct}%`;
   });
 
-  // Chess state
+  // Chess state (bypass auto-save restore when ?fen= debug param is explicitly provided)
   const chess = new Chess();
+  let aiDifficulty: AIDifficulty = "medium";
+  let resumedFromSave = false;
   if (initialFen) {
     try {
       chess.load(initialFen);
     } catch {
       console.warn("Invalid ?fen param ignored");
     }
+  } else {
+    const saved = loadSavedMatch();
+    if (saved && applySavedMatch(chess, saved)) {
+      aiDifficulty = saved.difficulty;
+      resumedFromSave = true;
+    }
   }
 
-  let aiDifficulty: AIDifficulty = "medium";
   let actionCamMode: ActionCamMode = loadActionCamMode();
   let camPreset: CamPreset = "board";
+  let dangerZoneActive = false;
   let selectedSquare: Square | null = null;
   let inspectedEnemySquare: Square | null = null;
   let lastMove: { from: Square; to: Square; san: string; moveNum: number; side: "w" | "b" } | null = null;
+  if (resumedFromSave) {
+    const hist = chess.history({ verbose: true });
+    if (hist.length > 0) {
+      const prev = hist[hist.length - 1];
+      lastMove = {
+        from: prev.from,
+        to: prev.to,
+        san: prev.san,
+        moveNum: Math.ceil(hist.length / 2),
+        side: prev.color,
+      };
+    }
+  }
   let pendingPromotion: { from: Square; to: Square } | null = null;
   let promoArmedAt = 0;
   let aiTimer: number | null = null;
@@ -344,6 +407,18 @@ async function boot() {
     impactTime: number;
   } | null = null;
   let gameOverDismissed = false;
+
+  const persistMatch = () => {
+    if (initialFen) return;
+    saveMatchState(chess, aiDifficulty);
+  };
+
+  const syncDifficultyUI = () => {
+    document.querySelectorAll<HTMLButtonElement>(".ai-btn").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.ai === aiDifficulty));
+    });
+  };
+  syncDifficultyUI();
 
   const pieceGroup = new THREE.Group();
   const activeRigGroup = new THREE.Group();
@@ -462,6 +537,11 @@ async function boot() {
     }
 
     const checkSquare = chess.inCheck() ? findKingSquare(chess.turn()) : null;
+    const dangerSquares =
+      dangerZoneActive && !activeAnim ? computeBlackAttackedSquares(chess) : [];
+    btnDangerZone.setAttribute("aria-pressed", String(dangerZoneActive));
+    dangerLabel.textContent = dangerZoneActive ? `Danger · ${dangerSquares.length}` : "Danger";
+
     setHighlights({
       selected: selectedSquare,
       legalQuiet,
@@ -472,6 +552,7 @@ async function boot() {
       enemySelected: inspectedEnemySquare,
       enemyReach,
       enemyThreat,
+      dangerSquares,
     });
   };
 
@@ -531,15 +612,9 @@ async function boot() {
       selectedLabel.textContent = chess.turn() === "w" ? "Defend your King!" : "Black King in Check!";
     } else {
       pieceDot.className = "pill-dot";
-      selectedLabel.textContent = chess.turn() === "w" ? "Tap White to move · Black to inspect" : "Abyssal Legion advancing…";
+      selectedLabel.textContent = chess.turn() === "w" ? "Tap White · Black to inspect" : "Abyssal Legion advancing…";
     }
 
-    camStatePill.textContent =
-      actionCamMode === "all"
-        ? "Action-Cam: All"
-        : actionCamMode === "major"
-          ? "Action-Cam: Major"
-          : "Fast Mode";
     lastMovePill.textContent = lastMove
       ? `Last: ${lastMove.moveNum}${lastMove.side === "w" ? "." : "…"} ${lastMove.san}`
       : "Opening Position";
@@ -609,6 +684,20 @@ async function boot() {
         gameoverTitle.textContent = "Match Drawn";
         gameoverSub.textContent = "Draw by repetition, material, or 50-move rule.";
       }
+
+      const plyCount = chess.history().length;
+      const moveTotal = plyCount > 0 ? Math.ceil(plyCount / 2) : fullMove;
+      gameoverMoves.innerHTML = `Moves: <strong>${moveTotal}</strong>`;
+      gameoverMaterial.classList.toggle("abyss", diff < 0);
+      if (diff > 0) {
+        gameoverMaterial.innerHTML = `Material: <strong>White +${diff}</strong>`;
+      } else if (diff < 0) {
+        gameoverMaterial.innerHTML = `Material: <strong>Black +${-diff}</strong>`;
+      } else {
+        gameoverMaterial.innerHTML = `Material: <strong>Even (${whiteMat}–${blackMat})</strong>`;
+      }
+      const diffShort = aiDifficulty === "easy" ? "Easy" : aiDifficulty === "medium" ? "Med" : "Hard";
+      gameoverDiff.innerHTML = `AI: <strong>${diffShort}</strong>`;
     } else {
       gameoverOverlay.classList.remove("active", "victory", "defeat", "draw");
     }
@@ -635,6 +724,7 @@ async function boot() {
    *   then restores ultra-light static non-skinned meshes when settled.
    */
   const playMove = (move: Move) => {
+    persistMatch();
     const attacker = piecesBySquare.get(move.from);
     if (!attacker) {
       syncAllPiecesFromChess();
@@ -768,6 +858,7 @@ async function boot() {
       }
 
       activeAnim = null;
+      persistMatch();
       updateHud();
 
       if (!chess.isGameOver() && chess.turn() === "b") {
@@ -1269,6 +1360,7 @@ async function boot() {
     fovPunch = 0;
     shakeTrauma = 0;
     chess.reset();
+    clearSavedMatch();
     selectedSquare = null;
     inspectedEnemySquare = null;
     lastMove = null;
@@ -1288,10 +1380,13 @@ async function boot() {
     }
   });
 
-  newGameDialog.addEventListener("close", () => {
-    const choice = newGameDialog.returnValue;
-    newGameDialog.returnValue = "";
-    if (choice === "confirm") startNewGame();
+  document.getElementById("btnCancelNewGame")!.addEventListener("click", () => {
+    if (newGameDialog.open) newGameDialog.close();
+  });
+
+  document.getElementById("btnConfirmNewGame")!.addEventListener("click", () => {
+    if (newGameDialog.open) newGameDialog.close();
+    startNewGame();
   });
 
   document.getElementById("btnRematch")!.addEventListener("click", startNewGame);
@@ -1328,9 +1423,152 @@ async function boot() {
     } else {
       lastMove = null;
     }
+    persistMatch();
     syncAllPiecesFromChess();
     updateHud();
     showToast("Move undone");
+  });
+
+  const toggleDangerZone = (announce = true) => {
+    sound.unlock();
+    dangerZoneActive = !dangerZoneActive;
+    if (dangerZoneActive) sound.playInspect();
+    else sound.playSelect();
+    updateBoardHighlights();
+    if (announce) {
+      const count = dangerZoneActive ? computeBlackAttackedSquares(chess).length : 0;
+      showToast(dangerZoneActive ? `Danger Zone: ${count} attacked sq` : "Danger Zone hidden");
+    }
+  };
+
+  btnDangerZone.addEventListener("click", () => toggleDangerZone(true));
+
+  // === Quick Warrior Codex (<dialog>) ===
+  let codexFilter: "all" | PieceSide = "all";
+
+  const createSpeakerIconSvg = (): SVGSVGElement => {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const poly = document.createElementNS(ns, "polygon");
+    poly.setAttribute("points", "11 5 6 9 2 9 2 15 6 15 11 19 11 5");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M15.54 8.46a5 5 0 0 1 0 7.07");
+    svg.append(poly, path);
+    return svg;
+  };
+
+  const renderCodex = () => {
+    codexList.textContent = "";
+    const sides: PieceSide[] =
+      codexFilter === "all" ? ["white", "black"] : [codexFilter];
+    let rendered = 0;
+
+    for (const side of sides) {
+      const sec = document.createElement("div");
+      sec.className = side === "black" ? "codex-section-label black" : "codex-section-label";
+      sec.textContent = side === "white" ? "Ashen Order · White" : "Abyssal Legion · Black";
+      codexList.appendChild(sec);
+
+      for (const pt of CODEX_ORDER) {
+        const spec = PIECE_ROSTER[side][pt];
+        rendered++;
+
+        const card = document.createElement("article");
+        card.className = side === "black" ? "codex-card black" : "codex-card";
+        card.dataset.codexPiece = `${side}_${pt}`;
+
+        const top = document.createElement("div");
+        top.className = "codex-card-top";
+
+        const glyph = document.createElement("span");
+        glyph.className = "codex-glyph";
+        glyph.setAttribute("aria-hidden", "true");
+        glyph.textContent = spec.symbol;
+
+        const ident = document.createElement("div");
+        ident.className = "codex-ident";
+        const nameEl = document.createElement("h2");
+        nameEl.className = "codex-name";
+        nameEl.textContent = spec.name;
+        const roleEl = document.createElement("p");
+        roleEl.className = "codex-role";
+        const factionName = side === "white" ? "White" : "Black";
+        roleEl.textContent = `${factionName} ${ROLE_TITLES[pt]}`;
+        ident.append(nameEl, roleEl);
+
+        const voiceBtn = document.createElement("button");
+        voiceBtn.type = "button";
+        voiceBtn.className = "codex-voice-btn";
+        voiceBtn.setAttribute("aria-label", `Audition ${spec.shortName} voice`);
+        voiceBtn.append(createSpeakerIconSvg(), document.createTextNode("Voice"));
+        voiceBtn.addEventListener("click", () => {
+          if (sound.isMuted()) {
+            sound.updateSettings({ muted: false });
+            syncSettingsUI();
+          }
+          sound.unlock();
+          sound.playAttackVoice(getPieceVoiceArchetype(side, pt));
+          voiceBtn.classList.add("playing");
+          window.setTimeout(() => voiceBtn.classList.remove("playing"), 520);
+        });
+
+        top.append(glyph, ident, voiceBtn);
+
+        const meta = document.createElement("div");
+        meta.className = "codex-meta";
+
+        const weaponSpan = document.createElement("span");
+        const wBold = document.createElement("b");
+        wBold.textContent = "Weapon:";
+        weaponSpan.append(wBold, document.createTextNode(` ${spec.weaponLabel}`));
+
+        const atkSpan = document.createElement("span");
+        const aBold = document.createElement("b");
+        aBold.textContent = "Strike:";
+        atkSpan.append(aBold, document.createTextNode(` ${spec.signatureAttack}`));
+
+        meta.append(weaponSpan, atkSpan);
+
+        const lore = document.createElement("p");
+        lore.className = "codex-lore";
+        lore.textContent = spec.lore;
+
+        card.append(top, meta, lore);
+        codexList.appendChild(card);
+      }
+    }
+
+    codexCount.textContent =
+      codexFilter === "all"
+        ? `${rendered} Champions`
+        : codexFilter === "white"
+          ? `${rendered} Ashen Order`
+          : `${rendered} Abyssal Legion`;
+  };
+
+  renderCodex();
+
+  document.querySelectorAll<HTMLButtonElement>("[data-codex-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const f = btn.dataset.codexFilter as "all" | PieceSide;
+      codexFilter = f;
+      document.querySelectorAll<HTMLButtonElement>("[data-codex-filter]").forEach((b) => {
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+      renderCodex();
+      codexList.scrollTop = 0;
+    });
+  });
+
+  btnCodex.addEventListener("click", () => {
+    sound.unlock();
+    codexDialog.showModal();
+  });
+
+  btnCloseCodex.addEventListener("click", () => {
+    codexDialog.close();
   });
 
   const CAM_MODE_LABELS: Record<ActionCamMode, { btn: string; pill: string; hint: string; toast: string }> = {
@@ -1411,9 +1649,10 @@ async function boot() {
     btn.addEventListener("click", () => {
       const level = btn.dataset.ai as AIDifficulty;
       aiDifficulty = level;
-      document.querySelectorAll<HTMLButtonElement>(".ai-btn").forEach((b) => {
-        b.setAttribute("aria-pressed", String(b === btn));
-      });
+      syncDifficultyUI();
+      if (chess.history().length > 0) {
+        persistMatch();
+      }
       const labels: Record<AIDifficulty, string> = {
         easy: "Easy AI (Casual)",
         medium: "Medium AI (Tactical)",
@@ -1533,6 +1772,13 @@ async function boot() {
   loaderEl.style.display = "none";
   pool.preloadHeroesInBackground(boardConfigs);
 
+  if (resumedFromSave) {
+    showToast("Match Resumed");
+    if (!chess.isGameOver() && chess.turn() === "b") {
+      scheduleAIMove();
+    }
+  }
+
   const baseFov = camera.fov;
   let hitStopTimer = 0;
   let slowMoTimer = 0;
@@ -1571,6 +1817,15 @@ async function boot() {
     tapCanvasClient: handleCanvasTap,
     getSelectedSquare: () => selectedSquare,
     getInspectedEnemySquare: () => inspectedEnemySquare,
+    getDangerZone: () => ({
+      active: dangerZoneActive,
+      squares: dangerZoneActive ? computeBlackAttackedSquares(chess) : [],
+    }),
+    toggleDangerZone: () => toggleDangerZone(true),
+    openCodex: () => codexDialog.showModal(),
+    closeCodex: () => codexDialog.close(),
+    hasSavedMatch,
+    getSavedMatch: loadSavedMatch,
     projectSquareToClient: (sq: Square, yOffset = 0) => {
       const world = squareToWorld(sq);
       world.y = yOffset;
